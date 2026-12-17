@@ -47,28 +47,45 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          import os, re
+          import os
 
           version = os.environ["VERSION"]
           source = Path("dev") / f"TwitchAdSolutions-VAFT-{version}.user.js"
           target = Path("main") / "TwitchAdSolutions-VAFT.user.js"
           text = source.read_text(encoding="utf-8")
           url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js"
+          lines = text.splitlines()
 
-          text = re.sub(r"^// @name\\s+.*$", "// @name         TwitchAdSolutions VAFT (Experimental)", text, count=1, flags=re.M)
-          text = re.sub(r"^// @description\\s+.*$", "// @description  Experimental personal VAFT build; active development, use at your own risk", text, count=1, flags=re.M)
+          def set_meta(key, value):
+              prefix = f"// @{key}"
+              new_line = f"// @{key:<13} {value}"
+              for i, line in enumerate(lines):
+                  if line.startswith(prefix):
+                      lines[i] = new_line
+                      return
+              raise SystemExit(f"Missing metadata field: {key}")
 
+          set_meta("name", "TwitchAdSolutions VAFT (Experimental)")
+          set_meta("description", "Experimental personal VAFT build; active development, use at your own risk")
           for key in ("updateURL", "downloadURL"):
-              line = f"// @{key:<13} {url}"
-              pattern = rf"^// @{key}\\s+.*$"
-              if re.search(pattern, text, re.M):
-                  text = re.sub(pattern, line, text, count=1, flags=re.M)
-              else:
-                  text = re.sub(r"(^// @license\\s+.*$)", r"\\1\\n" + line, text, count=1, flags=re.M)
+              prefix = f"// @{key}"
+              new_line = f"// @{key:<13} {url}"
+              found = False
+              for i, line in enumerate(lines):
+                  if line.startswith(prefix):
+                      lines[i] = new_line
+                      found = True
+                      break
+              if not found:
+                  license_index = next((i for i, line in enumerate(lines) if line.startswith("// @license")), None)
+                  if license_index is None:
+                      raise SystemExit("Missing @license metadata line")
+                  lines.insert(license_index + 1, new_line)
 
-          if not re.search(r"^// @updateURL\\s+", text, re.M) or not re.search(r"^// @downloadURL\\s+", text, re.M):
-              raise SystemExit("Could not add both Violentmonkey update URLs")
-          target.write_text(text, encoding="utf-8")
+          result = "\n".join(lines) + "\n"
+          if "@updateURL" not in result or "@downloadURL" not in result:
+              raise SystemExit("Update metadata was not added")
+          target.write_text(result, encoding="utf-8")
 
           readme = Path("main/README.md")
           body = readme.read_text(encoding="utf-8")
