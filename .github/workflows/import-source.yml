@@ -54,6 +54,13 @@ jobs:
           archive.unlink()
           print(f"Imported VAFT {version}")
           PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run full regression suite before committing
+        run: npm test
+      - name: Check userscript syntax
+        run: node --check "TwitchAdSolutions-VAFT-$(grep -m1 '^// @version' TwitchAdSolutions-VAFT-*.user.js | awk '{print $3}').user.js"
       - name: Commit imported source
         run: |
           git config user.name "github-actions[bot]"
