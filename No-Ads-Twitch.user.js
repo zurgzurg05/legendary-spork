@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.19
+// @version      1.19.1
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT

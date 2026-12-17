@@ -6,7 +6,7 @@
 
 ## Install / update
 
-Install the experimental build using Violentmonkey: [Install No Ads Twitch 1.19](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js).
+Install the experimental build using Violentmonkey: [Install No Ads Twitch 1.19.1](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js).
 
 Once available, install the userscript using Violentmonkey. It will declare this permanent update address:
 
