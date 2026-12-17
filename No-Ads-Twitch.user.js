@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.20.0
+// @version      1.21.0
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.19
+ * VAFT maintenance build 1.21.0
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -2808,6 +2808,8 @@
   var WARM_BACKUP_POOL_STAGGER_MS = 1500;
   var WARM_BACKUP_STABILITY_CONFIRM_DELAY_MS = 1000;
   var WARM_BACKUP_POLL_INTERVAL_MS = 10e3;
+  // Keep one proven-clean candidate hot; rotate the other candidates less often.
+  var WARM_BACKUP_DISCOVERY_INTERVAL_MS = 60e3;
   var WARM_BACKUP_IDLE_TIMEOUT_MS = 6e4;
   var WARM_BACKUP_TOKEN_MAX_AGE_MS = 15 * 60 * 1e3;
 
@@ -2886,9 +2888,26 @@
     streamInfo.WarmBackupStatuses ||= Object.create(null);
     streamInfo.WarmBackupRetryAt ||= Object.create(null);
 
+    // Select the warm-slot leader from observed results, not a hardcoded player type.
+    // A stable clean streak wins; when no candidate has a clean history, preserve the
+    // existing order so every candidate gets an initial probe.
+    const preferredPlayerType = [...WARM_BACKUP_PLAYER_TYPES].sort((a, b) => {
+      const aStatus = streamInfo.WarmBackupStatuses[backupCacheKey(a, signedOut)];
+      const bStatus = streamInfo.WarmBackupStatuses[backupCacheKey(b, signedOut)];
+      const aScore = aStatus && aStatus.clean === true ? (aStatus.cleanStreak || 1) : 0;
+      const bScore = bStatus && bStatus.clean === true ? (bStatus.cleanStreak || 1) : 0;
+      if (aScore !== bScore) return bScore - aScore;
+      return (bStatus && bStatus.checkedAt || 0) - (aStatus && aStatus.checkedAt || 0);
+    })[0];
+
     const checks = WARM_BACKUP_PLAYER_TYPES.map(async (playerType) => {
       const cacheKey = backupCacheKey(playerType, signedOut);
       const now = Date.now();
+      const previousStatus = streamInfo.WarmBackupStatuses[cacheKey];
+      // The best-known clean candidate remains hot at the normal 10s cadence.
+      // Other candidates are still rechecked every 60s to detect recovery or rotation.
+      if (playerType !== preferredPlayerType && previousStatus &&
+          now - previousStatus.checkedAt < WARM_BACKUP_DISCOVERY_INTERVAL_MS) return;
       if ((streamInfo.WarmBackupRetryAt[cacheKey] || 0) > now) return;
 
       try {
