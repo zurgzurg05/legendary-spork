@@ -41,16 +41,44 @@ jobs:
           node --check "$SCRIPT"
           ACTUAL="$(grep -m1 '^// @version' "$SCRIPT" | awk '{print $3}')"
           test "$ACTUAL" = "$VERSION"
-      - name: Prepare installable script
+      - name: Prepare installable script and README
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          SCRIPT="dev/TwitchAdSolutions-VAFT-$VERSION.user.js"
-          URL="https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js"
-          sed -i 's|^// @name .*|// @name         TwitchAdSolutions VAFT (Experimental)|' "$SCRIPT"
-          sed -i 's|^// @description .*|// @description  Experimental personal VAFT build; active development, use at your own risk|' "$SCRIPT"
-          sed -i "/^\/\/ @license/a // @updateURL    $URL\n// @downloadURL  $URL" "$SCRIPT"
-          cp "$SCRIPT" main/TwitchAdSolutions-VAFT.user.js
+          python - <<'PY'
+          from pathlib import Path
+          import os, re
+
+          version = os.environ["VERSION"]
+          source = Path("dev") / f"TwitchAdSolutions-VAFT-{version}.user.js"
+          target = Path("main") / "TwitchAdSolutions-VAFT.user.js"
+          text = source.read_text(encoding="utf-8")
+          url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js"
+
+          text = re.sub(r"^// @name\\s+.*$", "// @name         TwitchAdSolutions VAFT (Experimental)", text, count=1, flags=re.M)
+          text = re.sub(r"^// @description\\s+.*$", "// @description  Experimental personal VAFT build; active development, use at your own risk", text, count=1, flags=re.M)
+
+          for key in ("updateURL", "downloadURL"):
+              line = f"// @{key:<13} {url}"
+              pattern = rf"^// @{key}\\s+.*$"
+              if re.search(pattern, text, re.M):
+                  text = re.sub(pattern, line, text, count=1, flags=re.M)
+              else:
+                  text = re.sub(r"(^// @license\\s+.*$)", r"\\1\\n" + line, text, count=1, flags=re.M)
+
+          if not re.search(r"^// @updateURL\\s+", text, re.M) or not re.search(r"^// @downloadURL\\s+", text, re.M):
+              raise SystemExit("Could not add both Violentmonkey update URLs")
+          target.write_text(text, encoding="utf-8")
+
+          readme = Path("main/README.md")
+          body = readme.read_text(encoding="utf-8")
+          old_notice = "The first tested installable build has not been promoted yet. The install/update link will be enabled here after the initial release is reviewed and published."
+          new_notice = f"Install the tested experimental build using Violentmonkey: [Install VAFT {version}](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js)."
+          if old_notice in body:
+              body = body.replace(old_notice, new_notice)
+          readme.write_text(body, encoding="utf-8")
+          print(f"Prepared installable VAFT {version}")
+          PY
       - name: Commit installable script to main
         working-directory: main
         env:
@@ -58,7 +86,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add TwitchAdSolutions-VAFT.user.js
+          git add TwitchAdSolutions-VAFT.user.js README.md
           git commit -m "Publish experimental VAFT ${{ inputs.version }}"
           git push origin main
       - name: Create experimental prerelease
