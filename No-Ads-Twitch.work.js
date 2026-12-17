@@ -2846,8 +2846,7 @@
       const history = streamInfo.SourceCandidateHistory[key] || {};
       if (status && status.clean === true && now - status.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2) {
         cleanCount++;
-        reliability += (history.cleanStreak || 0) * 100 + (history.cleanCount || 0) -
-          2 * (history.adLadenCount || 0) - (history.failedCount || 0);
+        reliability += (history.cleanCount || 0) - 2 * (history.adLadenCount || 0) - (history.failedCount || 0);
         newestCleanAt = Math.max(newestCleanAt, status.checkedAt || 0);
       }
     }
@@ -3107,9 +3106,10 @@
       history: histories[key] || {},
       checkedAt: statuses[key].checkedAt
     })).sort((a,b) =>
-      (b.history.cleanStreak || 0) - (a.history.cleanStreak || 0) ||
       ((b.history.cleanCount || 0) - 2 * (b.history.adLadenCount || 0) - (b.history.failedCount || 0)) -
       ((a.history.cleanCount || 0) - 2 * (a.history.adLadenCount || 0) - (a.history.failedCount || 0)) ||
+      (b.history.cleanCount || 0) - (a.history.cleanCount || 0) ||
+      (b.history.cleanStreak || 0) - (a.history.cleanStreak || 0) ||
       b.checkedAt - a.checkedAt
     )[0] || null;
   }
