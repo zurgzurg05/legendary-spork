@@ -1,0 +1,65 @@
+name: Import VAFT source ZIP
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'source-archives/*.zip'
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Safely extract source archive
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          from zipfile import ZipFile
+          import re, shutil
+
+          incoming = sorted(Path("source-archives").glob("*.zip"))
+          if not incoming:
+              raise SystemExit("No source ZIP found in source-archives/")
+          archive = incoming[-1]
+          root = Path(".").resolve()
+
+          with ZipFile(archive) as z:
+              for info in z.infolist():
+                  name = PurePosixPath(info.filename)
+                  if name.is_absolute() or ".." in name.parts:
+                      raise SystemExit(f"Unsafe archive path: {info.filename}")
+                  target = (root / Path(*name.parts)).resolve()
+                  if root not in target.parents and target != root:
+                      raise SystemExit(f"Archive path escapes repository: {info.filename}")
+              z.extractall(root)
+
+          scripts = sorted(Path(".").glob("TwitchAdSolutions-VAFT-*.user.js"))
+          if not scripts:
+              raise SystemExit("Archive did not contain a VAFT userscript")
+          text = scripts[-1].read_text(encoding="utf-8")
+          match = re.search(r"^// @version\\s+([0-9.]+)\\s*$", text, re.M)
+          if not match:
+              raise SystemExit("Could not read userscript @version")
+          version = match.group(1)
+          Path("archives").mkdir(exist_ok=True)
+          shutil.copy2(archive, Path("archives") / f"VAFT-{version}.zip")
+          print(f"Imported VAFT {version}")
+          PY
+      - name: Commit imported source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Import VAFT source archive"
+            git push origin dev
+          fi
