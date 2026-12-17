@@ -22,4 +22,4 @@ Violentmonkey can then check this address for future version updates. Reload Twi
 
 ## Important
 
-This is an independent project and is not affiliated with Twitch. No ad-free playback is guaranteed. Live playback, Twitch-side ad delivery, and browser-extension interactions must be tested in a real browser.
+This is an independent project. No ad-free playback is guaranteed. Live playback, Twitch-side ad delivery, and browser-extension interactions must be tested in a real browser.
