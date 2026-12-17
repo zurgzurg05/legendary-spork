@@ -3,7 +3,7 @@
 // @namespace    TwitchAdSolutions-VAFT
 // @version      1.19
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
-// @author       VAFT Fork Contributors
+// @author       zurgzurg05
 // @license      MIT
 // @downloadURL   https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js
 // @updateURL     https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js
