@@ -2550,8 +2550,78 @@
       postBanner(streamInfo, null);
       return textStr;
     }
-    const backupSearch = await beginBackupSearch(streamInfo, BACKUP_SEARCH_MAX_WAIT_MS);
     let backup = null;
+    const activeFallback = streamInfo.ActiveFallbackBackup;
+    if (activeFallback && activeFallback.brk === brk) {
+      const readySource = getBestSourceDiscoveryCandidate(streamInfo);
+      if (readySource) {
+        const sourceKey = backupCacheKey(readySource.playerType, readySource.signedOut);
+        const sourceEncodings = streamInfo.BackupEncodingsM3U8Cache[sourceKey];
+        const sourceCandidate = sourceEncodings
+          ? await fetchBackupPlaylist(sourceEncodings, readySource.playerType, currentResolution, realFetch)
+          : null;
+        const sourceHasAds = sourceCandidate && backupPlaylistHasAds(sourceCandidate.m3u8);
+        const sourceMarkerOver = sourceCandidate && getLiveMarkerAdOver(sourceCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+        const sourceValid = sourceCandidate && !sourceHasAds &&
+          (!hasAdTags(sourceCandidate.m3u8) || sourceMarkerOver) &&
+          !isCodecMismatch(currentResolution.Codecs, sourceCandidate.codecs) &&
+          countUsableLiveSegments(sourceCandidate.m3u8) > 0;
+        if (sourceValid) {
+          if (hasAdTags(sourceCandidate.m3u8)) blankHeldAdSegments(sourceCandidate.m3u8);
+          backup = { ...sourceCandidate, signedOut: readySource.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+          debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") passed a fresh pre-switch check — upgrading from 360p");
+          stopSourceDiscoverySessions(streamInfo);
+          streamInfo.ActiveFallbackBackup = { playerType: readySource.playerType, signedOut: readySource.signedOut, brk };
+        } else if (sourceCandidate) {
+          const history = streamInfo.SourceCandidateHistory[sourceKey];
+          if (sourceHasAds) history.adLadenCount++;
+          else history.failedCount++;
+          history.cleanStreak = 0;
+          const status = streamInfo.SourceDiscoveryStatuses[sourceKey];
+          if (status) {
+            status.clean = false;
+            status.candidateClean = false;
+            status.checkedAt = Date.now();
+            status.hasAds = !!sourceHasAds;
+          }
+        }
+      }
+
+      // Refresh the active playlist on every poll while Source candidates are checked.
+      if (!backup) {
+        const fallbackKey = backupCacheKey(activeFallback.playerType, activeFallback.signedOut);
+        const fallbackEncodings = streamInfo.BackupEncodingsM3U8Cache[fallbackKey];
+        const fallbackCandidate = fallbackEncodings
+          ? await fetchBackupPlaylist(fallbackEncodings, activeFallback.playerType, currentResolution, realFetch)
+          : null;
+        const fallbackHasAds = fallbackCandidate && backupPlaylistHasAds(fallbackCandidate.m3u8);
+        const fallbackMarkerOver = fallbackCandidate && getLiveMarkerAdOver(fallbackCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+        const fallbackValid = fallbackCandidate && !fallbackHasAds &&
+          (!hasAdTags(fallbackCandidate.m3u8) || fallbackMarkerOver) &&
+          !isCodecMismatch(currentResolution.Codecs, fallbackCandidate.codecs) &&
+          countUsableLiveSegments(fallbackCandidate.m3u8) > 0;
+        if (fallbackValid) {
+          if (hasAdTags(fallbackCandidate.m3u8)) blankHeldAdSegments(fallbackCandidate.m3u8);
+          backup = { ...fallbackCandidate, signedOut: activeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+        }
+      }
+
+      if (backup) {
+        textStr = backup.m3u8;
+        commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
+        textStr = stripAdSegments(textStr, isCodecMismatch(currentResolution.Codecs, backup.codecs), streamInfo, brk);
+        stepEarlyReload(brk, "", !codecSwapStarted);
+        postBanner(streamInfo);
+        return textStr;
+      }
+      // Do not replay a previous playlist when a fresh live snapshot is unavailable.
+      textStr = stripAdSegments(textStr, false, streamInfo, brk);
+      stepEarlyReload(brk, "", !codecSwapStarted);
+      postBanner(streamInfo);
+      return textStr;
+    }
+
+    const backupSearch = await beginBackupSearch(streamInfo, BACKUP_SEARCH_MAX_WAIT_MS);
     if (backupSearch) {
       try {
         backup = await searchBackup(streamInfo, brk, currentResolution, realFetch);
@@ -2563,9 +2633,7 @@
     }
     if (streamInfo.Break !== brk) {
       if (backup) {
-        debugLog(
-          "Discarded stale backup commit (" + backup.playerType + ", " + (Date.now() - backup.searchStartedAt) + "ms) — break ended during search"
-        );
+        debugLog("Discarded stale backup commit (" + backup.playerType + ", " + (Date.now() - backup.searchStartedAt) + "ms) — break ended during search");
       }
       textStr = stripAdSegments(textStr, false, streamInfo, brk);
       postBanner(streamInfo);
@@ -2574,6 +2642,12 @@
     if (backup) {
       textStr = backup.m3u8;
       commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
+      if (isLowQualityPlayerType(backup.playerType)) {
+        streamInfo.ActiveFallbackBackup = {
+          playerType: backup.playerType, signedOut: backup.signedOut === true, brk
+        };
+        startSourceDiscovery(streamInfo, brk, currentResolution, realFetch);
+      }
     }
     const stripAll = backup ? isCodecMismatch(currentResolution.Codecs, backup.codecs) : isEnhanced && !!streamInfo.ModifiedM3U8;
     textStr = stripAdSegments(textStr, stripAll, streamInfo, brk);
@@ -2856,7 +2930,7 @@
     streamInfo.SourceDiscoveryStatuses ||= Object.create(null);
     streamInfo.SourceDiscoveryRetryAt ||= Object.create(null);
 
-    // Select the warm-slot leader from observed results, not a hardcoded player type.
+    // Select the Source candidate leader from observed results, not a hardcoded player type.
     // A stable clean streak wins; when no candidate has a clean history, preserve the
     // existing order so every candidate gets an initial probe.
     const preferredPlayerType = [...SOURCE_DISCOVERY_PLAYER_TYPES].sort((a, b) => {
@@ -2942,7 +3016,7 @@
         const previous = streamInfo.SourceDiscoveryStatuses[cacheKey];
         const previousIsRecent = previous && checkedAt - previous.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2;
         const cleanStreak = candidateClean ? (previousIsRecent && previous.candidateClean ? (previous.cleanStreak || 1) + 1 : 1) : 0;
-        // A warm stream is only marked selectable after two consecutive clean playlist
+        // A Source candidate is only marked selectable after two consecutive clean playlist
         // observations. This prevents one transient post-ad snapshot from winning a switch.
         const clean = candidateClean && cleanStreak >= 2;
         history.cleanStreak = cleanStreak;
@@ -2996,6 +3070,28 @@
       streamInfo.SourceDiscoveryCleanCount[poolKey] = cleanCount;
       debugLog("Source discovery pool (" + poolKey + "): " + cleanCount + "/" + SOURCE_DISCOVERY_PLAYER_TYPES.length + " full-quality sessions currently clean");
     }
+  }
+
+  function getBestSourceDiscoveryCandidate(streamInfo) {
+    const statuses = streamInfo.SourceDiscoveryStatuses || Object.create(null);
+    const histories = streamInfo.SourceCandidateHistory || Object.create(null);
+    const now = Date.now();
+    return Object.keys(statuses).filter((key) => {
+      const status = statuses[key];
+      const type = key.slice(key.indexOf("|") + 1);
+      return !isLowQualityPlayerType(type) && status && status.clean === true &&
+        now - status.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2;
+    }).map((key) => ({
+      playerType: key.slice(key.indexOf("|") + 1),
+      signedOut: key.startsWith("signed-out|"),
+      history: histories[key] || {},
+      checkedAt: statuses[key].checkedAt
+    })).sort((a,b) =>
+      (b.history.cleanStreak || 0) - (a.history.cleanStreak || 0) ||
+      ((b.history.cleanCount || 0) - 2 * (b.history.adLadenCount || 0) - (b.history.failedCount || 0)) -
+      ((a.history.cleanCount || 0) - 2 * (a.history.adLadenCount || 0) - (a.history.failedCount || 0)) ||
+      b.checkedAt - a.checkedAt
+    )[0] || null;
   }
 
   async function pollSourceDiscoverySessions(streamInfo) {
@@ -3510,6 +3606,8 @@
     }
     const action = decideBreakEndAction(streamInfo, brk, state);
     streamInfo.Break = null;
+    stopSourceDiscoverySessions(streamInfo);
+    streamInfo.ActiveFallbackBackup = null;
     streamInfo.CodecSwap = "native";
     if (!hadStrippedSegments) {
       debugLog("CSAI-only ad break (stripped 0) — no MediaSource flush needed");
@@ -3593,6 +3691,8 @@
       SourceDiscoveryFetch: null,
       SourceDiscoveryContexts: /* @__PURE__ */ Object.create(null),
       SourceDiscoveryStatuses: /* @__PURE__ */ Object.create(null),
+      ActiveFallbackBackup: null,
+      SourceDiscoveryBreak: null,
       SourceCandidateHistory: /* @__PURE__ */ Object.create(null),
       SourceDiscoveryRetryAt: /* @__PURE__ */ Object.create(null),
       SourceDiscoveryCleanCount: /* @__PURE__ */ Object.create(null),
