@@ -2733,15 +2733,20 @@
   function getSourceDiscoveryPoolScore(streamInfo, signedOut, now = Date.now()) {
     const statuses = streamInfo.SourceDiscoveryStatuses || Object.create(null);
     let cleanCount = 0;
+    let reliability = 0;
     let newestCleanAt = 0;
     for (const playerType of SOURCE_DISCOVERY_PLAYER_TYPES) {
-      const status = statuses[backupCacheKey(playerType, signedOut)];
+      const key = backupCacheKey(playerType, signedOut);
+      const status = statuses[key];
+      const history = streamInfo.SourceCandidateHistory[key] || {};
       if (status && status.clean === true && now - status.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2) {
         cleanCount++;
+        reliability += (history.cleanStreak || 0) * 100 + (history.cleanCount || 0) -
+          2 * (history.adLadenCount || 0) - (history.failedCount || 0);
         newestCleanAt = Math.max(newestCleanAt, status.checkedAt || 0);
       }
     }
-    return { cleanCount, newestCleanAt };
+    return { cleanCount, reliability, newestCleanAt };
   }
   function chooseBackupLoginModes(streamInfo, preferredSignedOut, maySwitchLogin) {
     const modes = [preferredSignedOut];
@@ -2750,7 +2755,8 @@
       const preferredScore = getSourceDiscoveryPoolScore(streamInfo, modes[0]);
       const alternateScore = getSourceDiscoveryPoolScore(streamInfo, modes[1]);
       if (alternateScore.cleanCount > preferredScore.cleanCount ||
-          (alternateScore.cleanCount === preferredScore.cleanCount && alternateScore.cleanCount > 0 && alternateScore.newestCleanAt > preferredScore.newestCleanAt)) {
+          (alternateScore.cleanCount === preferredScore.cleanCount && alternateScore.reliability > preferredScore.reliability) ||
+          (alternateScore.cleanCount === preferredScore.cleanCount && alternateScore.reliability === preferredScore.reliability && alternateScore.cleanCount > 0 && alternateScore.newestCleanAt > preferredScore.newestCleanAt)) {
         modes.reverse();
       }
     }
@@ -2854,10 +2860,15 @@
     // A stable clean streak wins; when no candidate has a clean history, preserve the
     // existing order so every candidate gets an initial probe.
     const preferredPlayerType = [...SOURCE_DISCOVERY_PLAYER_TYPES].sort((a, b) => {
-      const aStatus = streamInfo.SourceDiscoveryStatuses[backupCacheKey(a, signedOut)];
-      const bStatus = streamInfo.SourceDiscoveryStatuses[backupCacheKey(b, signedOut)];
-      const aScore = aStatus && aStatus.clean === true ? (aStatus.cleanStreak || 1) : 0;
-      const bScore = bStatus && bStatus.clean === true ? (bStatus.cleanStreak || 1) : 0;
+      const aKey = backupCacheKey(a, signedOut), bKey = backupCacheKey(b, signedOut);
+      const aStatus = streamInfo.SourceDiscoveryStatuses[aKey], bStatus = streamInfo.SourceDiscoveryStatuses[bKey];
+      const aHistory = streamInfo.SourceCandidateHistory[aKey] || {};
+      const bHistory = streamInfo.SourceCandidateHistory[bKey] || {};
+      const aRecentAd = aStatus && aStatus.hasAds && aStatus.checkedAt >= streamInfo.SourceDiscoveryBreak.StartedAt ? 1 : 0;
+      const bRecentAd = bStatus && bStatus.hasAds && bStatus.checkedAt >= streamInfo.SourceDiscoveryBreak.StartedAt ? 1 : 0;
+      if (aRecentAd !== bRecentAd) return aRecentAd - bRecentAd;
+      const aScore = (aHistory.cleanStreak || 0) * 100 + (aHistory.cleanCount || 0) - 2 * (aHistory.adLadenCount || 0) - (aHistory.failedCount || 0);
+      const bScore = (bHistory.cleanStreak || 0) * 100 + (bHistory.cleanCount || 0) - 2 * (bHistory.adLadenCount || 0) - (bHistory.failedCount || 0);
       if (aScore !== bScore) return bScore - aScore;
       return (bStatus && bStatus.checkedAt || 0) - (aStatus && aStatus.checkedAt || 0);
     })[0];
@@ -2884,6 +2895,10 @@
           if (typeof fetched !== "string" || fetched === "missing-token") {
             const failedAt = Date.now();
             streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 15e3;
+            streamInfo.SourceCandidateHistory ||= Object.create(null);
+            const history = streamInfo.SourceCandidateHistory[cacheKey] ||= { cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0 };
+            history.failedCount++;
+            history.cleanStreak = 0;
             streamInfo.SourceDiscoveryStatuses[cacheKey] = {
               clean: false, candidateClean: false, cleanStreak: 0,
               hasAds: false, failed: true, checkedAt: failedAt, liveSegments: 0
@@ -2897,6 +2912,10 @@
         if (!candidate) {
           const failedAt = Date.now();
           streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 5e3;
+          streamInfo.SourceCandidateHistory ||= Object.create(null);
+          const history = streamInfo.SourceCandidateHistory[cacheKey] ||= { cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0 };
+          history.failedCount++;
+          history.cleanStreak = 0;
           streamInfo.SourceDiscoveryStatuses[cacheKey] = {
             clean: false, candidateClean: false, cleanStreak: 0,
             hasAds: false, failed: true, checkedAt: failedAt, liveSegments: 0
@@ -2910,13 +2929,23 @@
 
         const liveSegments = isCodecMismatch(currentResolution.Codecs, candidate.codecs)
           ? 0 : countUsableLiveSegments(candidate.m3u8);
-        const candidateClean = !hasAds && liveSegments > 0;
+        const candidateClean = !hasAds &&
+          (!hasAdTags(candidate.m3u8) || getLiveMarkerAdOver(candidate.m3u8, state.BackupLiveMarkerMinLive).over) &&
+          liveSegments > 0;
+        streamInfo.SourceCandidateHistory ||= Object.create(null);
+        const history = streamInfo.SourceCandidateHistory[cacheKey] ||= {
+          cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0
+        };
+        if (candidateClean) { history.cleanCount++; history.lastCleanAt = checkedAt; }
+        else if (hasAds) history.adLadenCount++;
+        else history.failedCount++;
         const previous = streamInfo.SourceDiscoveryStatuses[cacheKey];
         const previousIsRecent = previous && checkedAt - previous.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2;
         const cleanStreak = candidateClean ? (previousIsRecent && previous.candidateClean ? (previous.cleanStreak || 1) + 1 : 1) : 0;
         // A warm stream is only marked selectable after two consecutive clean playlist
         // observations. This prevents one transient post-ad snapshot from winning a switch.
         const clean = candidateClean && cleanStreak >= 2;
+        history.cleanStreak = cleanStreak;
 
         if (hasAds) {
           if (!streamInfo.BackupSessionAdSince[cacheKey]) streamInfo.BackupSessionAdSince[cacheKey] = checkedAt;
@@ -2941,6 +2970,10 @@
       } catch (error) {
         const failedAt = Date.now();
         streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 15e3;
+        streamInfo.SourceCandidateHistory ||= Object.create(null);
+        const history = streamInfo.SourceCandidateHistory[cacheKey] ||= { cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0 };
+        history.failedCount++;
+        history.cleanStreak = 0;
         streamInfo.SourceDiscoveryStatuses[cacheKey] = {
           clean: false, candidateClean: false, cleanStreak: 0,
           hasAds: false, failed: true, checkedAt: failedAt, liveSegments: 0
@@ -3560,6 +3593,7 @@
       SourceDiscoveryFetch: null,
       SourceDiscoveryContexts: /* @__PURE__ */ Object.create(null),
       SourceDiscoveryStatuses: /* @__PURE__ */ Object.create(null),
+      SourceCandidateHistory: /* @__PURE__ */ Object.create(null),
       SourceDiscoveryRetryAt: /* @__PURE__ */ Object.create(null),
       SourceDiscoveryCleanCount: /* @__PURE__ */ Object.create(null),
       BackupSessionAdSince: /* @__PURE__ */ Object.create(null),
