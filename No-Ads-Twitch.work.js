@@ -27,7 +27,7 @@
  *   - Fail open to Twitch's original response if playlist rewriting throws.
  *   - Do not substitute a backup unless it has usable live segments.
  *   - Do not replay stale recovery segments during an all-ad break.
- *   - Keep warm-session checks playlist-only; never download/decode backup video.
+ *   - Keep Source discovery checks playlist-only; never download/decode backup video.
  */
 (() => {
   "use strict";
@@ -2573,7 +2573,7 @@
           debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") passed a fresh pre-switch check — upgrading from 360p");
           stopSourceDiscoverySessions(streamInfo);
           streamInfo.ActiveFallbackBackup = { playerType: readySource.playerType, signedOut: readySource.signedOut, brk, fallbackBackup: activeFallback.fallbackBackup || activeFallback };
-        } else if (sourceCandidate) {
+        } else {
           const history = streamInfo.SourceCandidateHistory[sourceKey];
           if (sourceHasAds) history.adLadenCount++;
           else history.failedCount++;
@@ -2584,6 +2584,7 @@
             status.candidateClean = false;
             status.checkedAt = Date.now();
             status.hasAds = !!sourceHasAds;
+            status.failed = !sourceHasAds;
           }
         }
       }
@@ -2750,15 +2751,15 @@
     if (streamInfo.PinnedBackupPlayerType) {
       moveToFront(streamInfo.PinnedBackupPlayerType);
     }
-    const warmReadyType = types.find((t) => {
+    const cleanReadyType = types.find((t) => {
       const status = streamInfo.SourceDiscoveryStatuses && streamInfo.SourceDiscoveryStatuses[backupCacheKey(t, signedOut)];
       return status && status.clean === true && Date.now() - status.checkedAt <= 2 * SOURCE_DISCOVERY_POLL_INTERVAL_MS;
     });
-    if (warmReadyType) {
-      moveToFront(warmReadyType);
+    if (cleanReadyType) {
+      moveToFront(cleanReadyType);
       if (!brk.LoggedSourceDiscoveryPriority) {
         brk.LoggedSourceDiscoveryPriority = true;
-        debugLog("Prioritizing recently clean Source discovery session (" + warmReadyType + ", " + loginLabel(signedOut) + ")");
+        debugLog("Prioritizing recently clean Source candidate (" + cleanReadyType + ", " + loginLabel(signedOut) + ")");
       }
     }
     if (brk.AutoplayFirst === null) {
@@ -2779,7 +2780,7 @@
       }
     }
     // This is a preroll-specific candidate; keep it first after all other priority
-    // reordering so a previously pinned or warm web type cannot silently demote it.
+    // reordering so a previously pinned web type cannot silently demote it.
     if (state.Ps4Backup && !brk.IsMidroll) moveToFront("site-ps4");
     return types;
   }
@@ -2824,7 +2825,7 @@
     const low = playerTypes.filter((type) => isLowQualityPlayerType(type));
     const source = playerTypes.filter((type) => !isLowQualityPlayerType(type));
     low.sort((a,b) => a === "autoplay" ? -1 : b === "autoplay" ? 1 : 0);
-    return state.PreferLowQualityBackup ? [...low, ...source] : [...source, ...low];
+    return [...low, ...source];
   }
   function getSourceDiscoveryPoolScore(streamInfo, signedOut, now = Date.now()) {
     const statuses = streamInfo.SourceDiscoveryStatuses || Object.create(null);
@@ -2949,7 +2950,7 @@
   }
 
   async function pollSourceDiscoveryPool(streamInfo, signedOut, currentResolution, realFetch) {
-    const warmContext = createSourceDiscoveryContext(streamInfo, signedOut);
+    const discoveryContext = createSourceDiscoveryContext(streamInfo, signedOut);
     streamInfo.SourceDiscoveryStatuses ||= Object.create(null);
     streamInfo.SourceDiscoveryRetryAt ||= Object.create(null);
 
@@ -2988,7 +2989,7 @@
         }
 
         if (!encodingsM3u8) {
-          const fetched = await fetchBackupEncodings(streamInfo, warmContext, playerType, realFetch, signedOut, cacheKey);
+          const fetched = await fetchBackupEncodings(streamInfo, discoveryContext, playerType, realFetch, signedOut, cacheKey);
           if (typeof fetched !== "string" || fetched === "missing-token") {
             const failedAt = Date.now();
             streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 15e3;
@@ -3568,7 +3569,7 @@
       streamInfo.PinnedBackupPlayerType = backupPlayerType;
     }
     debugLog(
-      `Blocking${brk.IsMidroll ? " midroll " : " "}ads (${backupPlayerType}) — backup found in ${Date.now() - searchStartedAt}ms${coldTokenFetches > 0 ? ` (cold cache: ${coldTokenFetches} token fetch${coldTokenFetches > 1 ? "es" : ""})` : " (warm cache)"}${signedOut ? " (signed-out token)" : " (signed-in token)"}`
+      `Blocking${brk.IsMidroll ? " midroll " : " "}ads (${backupPlayerType}) — backup found in ${Date.now() - searchStartedAt}ms${coldTokenFetches > 0 ? ` (cold cache: ${coldTokenFetches} token fetch${coldTokenFetches > 1 ? "es" : ""})` : " (cached session)"}${signedOut ? " (signed-out token)" : " (signed-in token)"}`
     );
     if (brk.Path === "escaped") {
       const qualityTier = lowQuality ? "360p" : "Source";
