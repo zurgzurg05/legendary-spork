@@ -3,7 +3,7 @@
 // @namespace    TwitchAdSolutions-VAFT
 // @version      1.19
 // @description  VAFT fork with guarded ad filtering, warm backups, and playback recovery
-// @author       VAFT Fork Contributors
+// @author       zurgzurg05
 // @license      MIT
 // @inject-into  page
 // @match        *://*.twitch.tv/*
