@@ -1,4 +1,4 @@
-name: Promote tested VAFT release
+name: Promote tested No Ads Twitch release
 
 on:
   workflow_dispatch:
@@ -35,9 +35,9 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          SCRIPT="dev/TwitchAdSolutions-VAFT-$VERSION.user.js"
+          SCRIPT="dev/No-Ads-Twitch-$VERSION.user.js"
           test -f "$SCRIPT"
-          test -f "dev/archives/VAFT-$VERSION.zip"
+          test -f "dev/archives/No-Ads-Twitch-$VERSION.zip"
           node --check "$SCRIPT"
           ACTUAL="$(grep -m1 '^// @version' "$SCRIPT" | awk '{print $3}')"
           test "$ACTUAL" = "$VERSION"
@@ -50,10 +50,10 @@ jobs:
           import os
 
           version = os.environ["VERSION"]
-          source = Path("dev") / f"TwitchAdSolutions-VAFT-{version}.user.js"
-          target = Path("main") / "TwitchAdSolutions-VAFT.user.js"
+          source = Path("dev") / f"No-Ads-Twitch-{version}.user.js"
+          target = Path("main") / "No-Ads-Twitch.user.js"
           text = source.read_text(encoding="utf-8")
-          url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js"
+          url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js"
           lines = text.splitlines()
 
           def set_meta(key, value):
@@ -65,8 +65,8 @@ jobs:
                       return
               raise SystemExit(f"Missing metadata field: {key}")
 
-          set_meta("name", "TwitchAdSolutions VAFT (Experimental)")
-          set_meta("description", "Experimental personal VAFT build; active development, use at your own risk")
+          set_meta("name", "No Ads Twitch (Experimental)")
+          set_meta("description", "Experimental No Ads Twitch userscript; active development, use at your own risk")
           for key in ("updateURL", "downloadURL"):
               prefix = f"// @{key}"
               new_line = f"// @{key:<13} {url}"
@@ -90,11 +90,11 @@ jobs:
           readme = Path("main/README.md")
           body = readme.read_text(encoding="utf-8")
           old_notice = "The first tested installable build has not been promoted yet. The install/update link will be enabled here after the initial release is reviewed and published."
-          new_notice = f"Install the tested experimental build using Violentmonkey: [Install VAFT {version}](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js)."
+          new_notice = f"Install the tested experimental build using Violentmonkey: [Install No Ads Twitch {version}](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js)."
           if old_notice in body:
               body = body.replace(old_notice, new_notice)
           readme.write_text(body, encoding="utf-8")
-          print(f"Prepared installable VAFT {version}")
+          print(f"Prepared No Ads Twitch {version}")
           PY
       - name: Commit installable script to main
         working-directory: main
@@ -103,8 +103,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add TwitchAdSolutions-VAFT.user.js README.md
-          git commit -m "Publish experimental VAFT ${{ inputs.version }}"
+          git add No-Ads-Twitch.user.js README.md
+          git commit -m "Publish No Ads Twitch ${{ inputs.version }}"
           git push origin main
       - name: Create experimental prerelease
         working-directory: dev
@@ -112,4 +112,4 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          gh release create "v$VERSION" "archives/VAFT-$VERSION.zip" --prerelease --title "VAFT $VERSION (experimental)" --notes-file RELEASE-NOTES.txt
+          gh release create "v$VERSION" "archives/No-Ads-Twitch-$VERSION.zip" --prerelease --title "No Ads Twitch $VERSION (experimental)" --notes-file RELEASE-NOTES.txt
