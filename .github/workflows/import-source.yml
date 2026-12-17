@@ -4,7 +4,7 @@ on:
   push:
     branches: [dev]
     paths:
-      - 'source-archives/*.zip'
+      - 'source-archives/VAFT-source.zip'
 
 permissions:
   contents: write
@@ -26,10 +26,9 @@ jobs:
           from zipfile import ZipFile
           import re, shutil
 
-          incoming = sorted(Path("source-archives").glob("*.zip"))
-          if not incoming:
-              raise SystemExit("No source ZIP found in source-archives/")
-          archive = incoming[-1]
+          archive = Path("source-archives/VAFT-source.zip")
+          if not archive.is_file():
+              raise SystemExit("Upload source-archives/VAFT-source.zip")
           root = Path(".").resolve()
 
           with ZipFile(archive) as z:
@@ -46,12 +45,13 @@ jobs:
           if not scripts:
               raise SystemExit("Archive did not contain a VAFT userscript")
           text = scripts[-1].read_text(encoding="utf-8")
-          match = re.search(r"^// @version\\s+([0-9.]+)\\s*$", text, re.M)
+          match = re.search(r"^// @version\s+([0-9.]+)\s*$", text, re.M)
           if not match:
               raise SystemExit("Could not read userscript @version")
           version = match.group(1)
           Path("archives").mkdir(exist_ok=True)
           shutil.copy2(archive, Path("archives") / f"VAFT-{version}.zip")
+          archive.unlink()
           print(f"Imported VAFT {version}")
           PY
       - name: Commit imported source
