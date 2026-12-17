@@ -1,0 +1,70 @@
+name: Promote tested VAFT release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact userscript version to promote (example 1.19)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout dev source
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+          path: dev
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run regression tests
+        working-directory: dev
+        run: npm test
+      - name: Validate source and archive
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          SCRIPT="dev/TwitchAdSolutions-VAFT-$VERSION.user.js"
+          test -f "$SCRIPT"
+          test -f "dev/archives/VAFT-$VERSION.zip"
+          node --check "$SCRIPT"
+          ACTUAL="$(grep -m1 '^// @version' "$SCRIPT" | awk '{print $3}')"
+          test "$ACTUAL" = "$VERSION"
+      - name: Prepare installable script
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          SCRIPT="dev/TwitchAdSolutions-VAFT-$VERSION.user.js"
+          URL="https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js"
+          sed -i 's|^// @name .*|// @name         TwitchAdSolutions VAFT (Experimental)|' "$SCRIPT"
+          sed -i 's|^// @description .*|// @description  Experimental personal VAFT build; active development, use at your own risk|' "$SCRIPT"
+          sed -i "/^\/\/ @license/a // @updateURL    $URL\n// @downloadURL  $URL" "$SCRIPT"
+          cp "$SCRIPT" main/TwitchAdSolutions-VAFT.user.js
+      - name: Commit installable script to main
+        working-directory: main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add TwitchAdSolutions-VAFT.user.js
+          git commit -m "Publish experimental VAFT ${{ inputs.version }}"
+          git push origin main
+      - name: Create experimental prerelease
+        working-directory: dev
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release create "v$VERSION" "archives/VAFT-$VERSION.zip" --prerelease --title "VAFT $VERSION (experimental)" --notes-file RELEASE-NOTES.txt
