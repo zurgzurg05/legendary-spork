@@ -10,7 +10,7 @@ The first tested installable build has not been promoted yet. The install/update
 
 Once available, install the userscript using Violentmonkey. It will declare this permanent update address:
 
-`https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/TwitchAdSolutions-VAFT.user.js`
+`https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js`
 
 Violentmonkey can then check this address for future version updates. Reload Twitch after an update.
 
