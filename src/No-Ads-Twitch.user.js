@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         TwitchAdSolutions (VAFT)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.19.1
+// @version      1.20.0
 // @description  VAFT fork with guarded ad filtering, warm backups, and playback recovery
 // @author       zurgzurg05
 // @license      MIT
