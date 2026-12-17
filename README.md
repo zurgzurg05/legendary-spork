@@ -9,6 +9,7 @@ This branch holds the working project: userscript source, regression tests, fixt
 - Baseline release: VAFT 1.19.
 - Installable channel: `main`.
 - Development channel: `dev`.
+- Development userscript filename: `No-Ads-Twitch-VERSION.user.js`.
 - Regression suite: dependency-free Node.js tests from the separate 1.14.1 test kit, updated across later releases.
 
 ## Local validation
@@ -17,7 +18,7 @@ Requires Node.js. From the repository root:
 
 ```sh
 npm test
-node --check TwitchAdSolutions-VAFT-1.19.user.js
+node --check No-Ads-Twitch-1.19.user.js
 ```
 
 Tests use mocked browser/Twitch APIs. They cannot establish real playback or guarantee behavior against live Twitch ad delivery.
@@ -41,4 +42,4 @@ Do not promote unfinished changes to `main`: Violentmonkey checks the installabl
 
 ## Legal
 
-See `LICENSE.txt`. This is an independent community project and is not affiliated with Twitch.
+See `LICENSE.txt`. This is an independent project and is not affiliated with Twitch.
