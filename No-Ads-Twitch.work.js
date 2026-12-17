@@ -2553,7 +2553,8 @@
     let backup = null;
     const activeFallback = streamInfo.ActiveFallbackBackup;
     if (activeFallback && activeFallback.brk === brk) {
-      const readySource = getBestSourceDiscoveryCandidate(streamInfo);
+      const activeIsSource = !isLowQualityPlayerType(activeFallback.playerType);
+      const readySource = activeIsSource ? null : getBestSourceDiscoveryCandidate(streamInfo);
       if (readySource) {
         const sourceKey = backupCacheKey(readySource.playerType, readySource.signedOut);
         const sourceEncodings = streamInfo.BackupEncodingsM3U8Cache[sourceKey];
@@ -2571,7 +2572,7 @@
           backup = { ...sourceCandidate, signedOut: readySource.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
           debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") passed a fresh pre-switch check — upgrading from 360p");
           stopSourceDiscoverySessions(streamInfo);
-          streamInfo.ActiveFallbackBackup = { playerType: readySource.playerType, signedOut: readySource.signedOut, brk };
+          streamInfo.ActiveFallbackBackup = { playerType: readySource.playerType, signedOut: readySource.signedOut, brk, fallbackBackup: activeFallback.fallbackBackup || activeFallback };
         } else if (sourceCandidate) {
           const history = streamInfo.SourceCandidateHistory[sourceKey];
           if (sourceHasAds) history.adLadenCount++;
@@ -2603,6 +2604,27 @@
         if (fallbackValid) {
           if (hasAdTags(fallbackCandidate.m3u8)) blankHeldAdSegments(fallbackCandidate.m3u8);
           backup = { ...fallbackCandidate, signedOut: activeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+        }
+
+        // If an upgraded Source session becomes unhealthy, fall back to the retained
+        // 360p session and resume Source discovery instead of leaving the player stranded.
+        if (!backup && activeIsSource && activeFallback.fallbackBackup) {
+          const safeFallback = activeFallback.fallbackBackup;
+          const safeKey = backupCacheKey(safeFallback.playerType, safeFallback.signedOut);
+          const safeEncodings = streamInfo.BackupEncodingsM3U8Cache[safeKey];
+          const safeCandidate = safeEncodings ? await fetchBackupPlaylist(safeEncodings, safeFallback.playerType, currentResolution, realFetch) : null;
+          const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
+          const safeMarkerOver = safeCandidate && getLiveMarkerAdOver(safeCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+          if (safeCandidate && !safeHasAds &&
+              (!hasAdTags(safeCandidate.m3u8) || safeMarkerOver) &&
+              !isCodecMismatch(currentResolution.Codecs, safeCandidate.codecs) &&
+              countUsableLiveSegments(safeCandidate.m3u8) > 0) {
+            if (hasAdTags(safeCandidate.m3u8)) blankHeldAdSegments(safeCandidate.m3u8);
+            backup = { ...safeCandidate, signedOut: safeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+            streamInfo.ActiveFallbackBackup = safeFallback;
+            startSourceDiscovery(streamInfo, brk, currentResolution, realFetch);
+            debugLog("Source candidate lost its clean live playlist — returning to the retained 360p safety session");
+          }
         }
       }
 
@@ -2864,7 +2886,7 @@
   // Start the signed-in pool 25 seconds after the signed-out pool begins, so its
   // initial token requests don't land on top of page/player initialization.
   var SOURCE_DISCOVERY_POOL_STAGGER_MS = 1500;
-  var SOURCE_DISCOVERY_STABILITY_CONFIRM_DELAY_MS = 1000;
+  var BACKUP_STABILITY_CONFIRM_DELAY_MS = 1000;
   var SOURCE_DISCOVERY_POLL_INTERVAL_MS = 10e3;
   // Keep one proven-clean candidate hot; rotate the other candidates less often.
   var SOURCE_DISCOVERY_IDLE_TIMEOUT_MS = 6e4;
@@ -2880,6 +2902,7 @@
       streamInfo.SourceDiscoveryTimer = null;
     }
     streamInfo.SourceDiscoveryBreak = null;
+    streamInfo.SourceDiscoveryBusy = false;
   }
 
   function startSourceDiscovery(streamInfo, brk, currentResolution, realFetch) {
@@ -3508,7 +3531,7 @@
     if (!firstMarker.over) return null;
     // A short gap lets a subsequent playlist snapshot independently confirm that
     // the stream remains live, rather than trusting one transient marker transition.
-    await new Promise((resolve) => setTimeout(resolve, SOURCE_DISCOVERY_STABILITY_CONFIRM_DELAY_MS));
+    await new Promise((resolve) => setTimeout(resolve, BACKUP_STABILITY_CONFIRM_DELAY_MS));
     const secondCandidate = await fetchBackupPlaylist(encodingsM3u8, playerType, currentResolution, realFetch);
     if (!secondCandidate) return null;
     const secondHasAdTags = hasAdTags(secondCandidate.m3u8);
