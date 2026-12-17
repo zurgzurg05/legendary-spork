@@ -3170,7 +3170,6 @@
     let backupColdTokenFetches = 0;
     let found = null;
     let foundClean = false;
-    let foundLowQuality = null;
     let unusableCandidateSeen = false;
     const isDoingMinimalRequests = streamInfo.LastPlayerReload > Date.now() - state.PlayerReloadMinimalRequestsTime;
     let preferredSignedOut = state.SignedOutBackupTokens && !streamInfo.SignedInBackupMode && brk.SignedOutRefusals < SIGNED_OUT_MAX_REFUSALS;
@@ -3188,13 +3187,12 @@
     for (let modeIndex = 0; modeIndex < modesToTry.length && !foundClean; modeIndex++) {
       const signedOut = modesToTry[modeIndex];
       const playerTypesToTry = orderPlayerTypesByQuality(backupOrder(streamInfo, brk, signedOut, isDoingMinimalRequests));
-      let modeFoundLowQuality = false;
       let modeAllAdLaden = playerTypesToTry.length > 0;
       let modeBestAdLaden = null;
       let modeBestAdLadenLiveSegments = 0;
       let modeActiveAdLaden = null;
 
-      for (let playerTypeIndex = 0; playerTypeIndex < playerTypesToTry.length && !foundClean && !modeFoundLowQuality; playerTypeIndex++) {
+      for (let playerTypeIndex = 0; playerTypeIndex < playerTypesToTry.length && !foundClean; playerTypeIndex++) {
         if (signedOut && brk.SignedOutRefusals >= SIGNED_OUT_MAX_REFUSALS) {
           modeAllAdLaden = false;
           break;
@@ -3345,20 +3343,10 @@
       }
     }
 
-    if (!foundClean && foundLowQuality) {
-      found = foundLowQuality;
-      const lowQualitySignedOut = foundLowQuality.signedOut === true;
-      const hadOwnAds = brk.ContaminatedTypes.has(backupContaminationKey(foundLowQuality.playerType, lowQualitySignedOut));
-      if (lowQualitySignedOut !== preferredSignedOut && !hadOwnAds) {
-        streamInfo.SignedInBackupMode = !lowQualitySignedOut;
-      }
-      debugLog("No clean Source-tier backup found in either login pool — selecting clean low-quality fallback (" + foundLowQuality.playerType + ", " + loginLabel(lowQualitySignedOut) + ")");
-    }
-
     // All candidate playlists must have been checked and contain ad markers before
     // declaring the whole backup pool contaminated. Missing tokens/fetch failures do
     // not count as proof that a stream has ads.
-    const confirmedAllBackupsAdLaden = !foundClean && !foundLowQuality && modeResults.length === modesToTry.length && modeResults.every(Boolean);
+    const confirmedAllBackupsAdLaden = !foundClean && modeResults.length === modesToTry.length && modeResults.every(Boolean);
     if (foundClean) {
       brk.AllBackupsAdLaden = false;
     } else if (confirmedAllBackupsAdLaden) {
@@ -3371,7 +3359,7 @@
 
     // Prefer the original token kind when both pools are ad-laden. If that pool has
     // no usable live segments at all, the other pool may provide a filtered fallback.
-    if (!foundClean && !foundLowQuality && adLadenFallbacks.length > 0) {
+    if (!foundClean && adLadenFallbacks.length > 0) {
       const fallback = adLadenFallbacks[0];
       found = fallback.backup;
       debugLog("No ad-free backup found — keeping " + found.playerType + " (" + loginLabel(found.signedOut, "-") + ") as filtered fallback (" + fallback.usableLiveSegments + " usable live segments)");
