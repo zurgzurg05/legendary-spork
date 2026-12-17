@@ -2554,7 +2554,7 @@
     const activeFallback = streamInfo.ActiveFallbackBackup;
     if (activeFallback && activeFallback.brk === brk) {
       const activeIsSource = !isLowQualityPlayerType(activeFallback.playerType);
-      const readySource = activeIsSource ? null : getBestSourceDiscoveryCandidate(streamInfo);
+      const readySource = activeIsSource || streamInfo.SourceDiscoveryBusy ? null : getBestSourceDiscoveryCandidate(streamInfo);
       if (readySource) {
         const sourceKey = backupCacheKey(readySource.playerType, readySource.signedOut);
         const sourceEncodings = streamInfo.BackupEncodingsM3U8Cache[sourceKey];
@@ -2945,7 +2945,11 @@
       };
     }
     const context = streamInfo.SourceDiscoveryContexts[key];
-    context.SignedOutRefusals = 0;
+    const breakStartedAt = streamInfo.Break && streamInfo.Break.StartedAt;
+    if (context.BreakStartedAt !== breakStartedAt) {
+      context.BreakStartedAt = breakStartedAt;
+      context.SignedOutRefusals = 0;
+    }
     return context;
   }
 
@@ -2954,23 +2958,7 @@
     streamInfo.SourceDiscoveryStatuses ||= Object.create(null);
     streamInfo.SourceDiscoveryRetryAt ||= Object.create(null);
 
-    // Select the Source candidate leader from observed results, not a hardcoded player type.
-    // A stable clean streak wins; when no candidate has a clean history, preserve the
-    // existing order so every candidate gets an initial probe.
-    const preferredPlayerType = [...SOURCE_DISCOVERY_PLAYER_TYPES].sort((a, b) => {
-      const aKey = backupCacheKey(a, signedOut), bKey = backupCacheKey(b, signedOut);
-      const aStatus = streamInfo.SourceDiscoveryStatuses[aKey], bStatus = streamInfo.SourceDiscoveryStatuses[bKey];
-      const aHistory = streamInfo.SourceCandidateHistory[aKey] || {};
-      const bHistory = streamInfo.SourceCandidateHistory[bKey] || {};
-      const aRecentAd = aStatus && aStatus.hasAds && aStatus.checkedAt >= streamInfo.SourceDiscoveryBreak.StartedAt ? 1 : 0;
-      const bRecentAd = bStatus && bStatus.hasAds && bStatus.checkedAt >= streamInfo.SourceDiscoveryBreak.StartedAt ? 1 : 0;
-      if (aRecentAd !== bRecentAd) return aRecentAd - bRecentAd;
-      const aScore = (aHistory.cleanStreak || 0) * 100 + (aHistory.cleanCount || 0) - 2 * (aHistory.adLadenCount || 0) - (aHistory.failedCount || 0);
-      const bScore = (bHistory.cleanStreak || 0) * 100 + (bHistory.cleanCount || 0) - 2 * (bHistory.adLadenCount || 0) - (bHistory.failedCount || 0);
-      if (aScore !== bScore) return bScore - aScore;
-      return (bStatus && bStatus.checkedAt || 0) - (aStatus && aStatus.checkedAt || 0);
-    })[0];
-
+    // Probe every Source candidate. The best clean result is selected after all checks finish.
     const checks = SOURCE_DISCOVERY_PLAYER_TYPES.map(async (playerType) => {
       const cacheKey = backupCacheKey(playerType, signedOut);
       const now = Date.now();
