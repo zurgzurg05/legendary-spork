@@ -1,0 +1,34 @@
+name: VAFT regression tests
+
+on:
+  push:
+    branches: [dev]
+    paths:
+      - 'TwitchAdSolutions-VAFT-*.user.js'
+      - 'package.json'
+      - 'test_*.cjs'
+      - 'fixtures/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run regression suite
+        run: npm test
+      - name: Check userscript syntax
+        shell: bash
+        run: |
+          script="$(find . -maxdepth 1 -type f -name 'TwitchAdSolutions-VAFT-*.user.js' | sort | tail -n 1)"
+          test -n "$script"
+          node --check "$script"
