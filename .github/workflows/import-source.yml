@@ -1,4 +1,4 @@
-name: Import VAFT source ZIP
+name: Import No Ads Twitch source ZIP
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
-      - name: Safely extract source archive
+      - name: Safely extract and rename source archive
         run: |
           python - <<'PY'
           from pathlib import Path, PurePosixPath
@@ -43,16 +43,34 @@ jobs:
 
           scripts = sorted(Path(".").glob("TwitchAdSolutions-VAFT-*.user.js"))
           if not scripts:
-              raise SystemExit("Archive did not contain a VAFT userscript")
-          text = scripts[-1].read_text(encoding="utf-8")
+              scripts = sorted(Path(".").glob("No-Ads-Twitch-*.user.js"))
+          if not scripts:
+              raise SystemExit("Archive did not contain a recognized userscript")
+          source = scripts[-1]
+          text = source.read_text(encoding="utf-8")
           match = re.search(r"^// @version\s+([0-9.]+)\s*$", text, re.M)
           if not match:
               raise SystemExit("Could not read userscript @version")
           version = match.group(1)
+
+          text, count = re.subn(
+              r"^// @name\s+.*$",
+              "// @name         No Ads Twitch (Experimental)",
+              text,
+              count=1,
+              flags=re.M,
+          )
+          if count != 1:
+              raise SystemExit("Could not find userscript @name metadata")
+          renamed = Path(f"No-Ads-Twitch-{version}.user.js")
+          renamed.write_text(text, encoding="utf-8")
+          if source != renamed:
+              source.unlink()
+
           Path("archives").mkdir(exist_ok=True)
-          shutil.copy2(archive, Path("archives") / f"VAFT-{version}.zip")
+          shutil.copy2(archive, Path("archives") / f"No-Ads-Twitch-{version}.zip")
           archive.unlink()
-          print(f"Imported VAFT {version}")
+          print(f"Imported No Ads Twitch {version}")
           PY
       - uses: actions/setup-node@v4
         with:
@@ -60,13 +78,15 @@ jobs:
       - name: Run full regression suite before committing
         run: npm test
       - name: Check userscript syntax
-        run: node --check "TwitchAdSolutions-VAFT-$(grep -m1 '^// @version' TwitchAdSolutions-VAFT-*.user.js | awk '{print $3}').user.js"
+        run: |
+          SCRIPT="No-Ads-Twitch-$(grep -m1 '^// @version' No-Ads-Twitch-*.user.js | awk '{print $3}').user.js"
+          node --check "$SCRIPT"
       - name: Commit imported source
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --cached --quiet; then
-            git commit -m "Import VAFT source archive"
+            git commit -m "Import No Ads Twitch source"
             git push origin dev
           fi
