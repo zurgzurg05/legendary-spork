@@ -2638,10 +2638,18 @@
         return textStr;
       }
       // Do not replay a previous playlist when a fresh live snapshot is unavailable.
-      textStr = stripAdSegments(textStr, false, streamInfo, brk);
-      stepEarlyReload(brk, "", !codecSwapStarted);
-      postBanner(streamInfo);
-      return textStr;
+      if (activeIsSource) {
+        // Both the current Source session and retained 360p safety session failed.
+        // Clear the active marker and let the normal backup search find a replacement.
+        streamInfo.ActiveFallbackBackup = null;
+        stopSourceDiscoverySessions(streamInfo);
+        debugLog("Active Source and retained 360p playlists are both unavailable — searching for a replacement backup");
+      } else {
+        textStr = stripAdSegments(textStr, false, streamInfo, brk);
+        stepEarlyReload(brk, "", !codecSwapStarted);
+        postBanner(streamInfo);
+        return textStr;
+      }
     }
 
     const backupSearch = await beginBackupSearch(streamInfo, BACKUP_SEARCH_MAX_WAIT_MS);
