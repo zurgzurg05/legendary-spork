@@ -1,4 +1,4 @@
-# TwitchAdSolutions VAFT — Development
+# No Ads Twitch — Development
 
 > **Experimental personal project. Not a stable release and not recommended for general use.**
 
