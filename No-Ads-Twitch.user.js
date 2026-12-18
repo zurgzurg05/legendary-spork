@@ -2903,6 +2903,9 @@
         debugLog("PIP backup playlist rejected after an independent retry (" + fallbackRejectionReason + ") — skipping it for the rest of this ad break and searching Source candidates");
       } else if (!activeFallbackAbandoned) {
         textStr = stripAdSegments(textStr, false, streamInfo, brk);
+        // The player is receiving the native playlist again; track this served timeline
+        // instead of retaining an obsolete backup manifest as the next handoff reference.
+        streamInfo.LastServedPlaylist = textStr;
         stepEarlyReload(brk, "", !codecSwapStarted);
         postBanner(streamInfo);
         return textStr;
@@ -2940,7 +2943,10 @@
     }
     const stripAll = backup ? isCodecMismatch(currentResolution.Codecs, backup.codecs) : isEnhanced && !!streamInfo.ModifiedM3U8;
     textStr = stripAdSegments(textStr, stripAll, streamInfo, brk);
-    if (backup) streamInfo.LastServedPlaylist = textStr;
+    // Always retain the playlist actually handed to the player. The next clean native
+    // poll can then align against the last served timeline, whether it was a backup or
+    // a filtered native fallback.
+    streamInfo.LastServedPlaylist = textStr;
     stepEarlyReload(brk, "", !codecSwapStarted);
     postBanner(streamInfo);
     return textStr;
