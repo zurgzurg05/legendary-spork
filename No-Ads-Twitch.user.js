@@ -2589,7 +2589,8 @@
   // src/worker/m3u8.ts
   // Duplicated in the worker runtime because it is serialized into an isolated scope.
   function isManuallyBypassedChannelName(channelName) {
-    return typeof channelName === "string" && channelName.toLowerCase() === "sodapoppin";
+    return typeof channelName === "string" &&
+      __vaftShared.manuallyBypassedChannels.includes(channelName.toLowerCase());
   }
   var POST_AD_REENTRY_GUARD_MS = 8e3;
   var STICKY_ESCAPE_POLLS = 4;
@@ -4393,7 +4394,7 @@
             }
           }
           const init = { twitchBlobUrl, config: pickSharedConfig(state) };
-          const sharedHelpers = `{defaultSharedConfig:(${defaultSharedConfig.toString()}),GQL_HEADER_RELAYS:${JSON.stringify(GQL_HEADER_RELAYS)},getWasmWorkerJs:(${getWasmWorkerJs.toString()}),installHook:(${installHook.toString()}),createDebugLogger:(${createDebugLogger.toString()}),loginLabel:(${loginLabel.toString()})}`;
+          const sharedHelpers = `{defaultSharedConfig:(${defaultSharedConfig.toString()}),GQL_HEADER_RELAYS:${JSON.stringify(GQL_HEADER_RELAYS)},getWasmWorkerJs:(${getWasmWorkerJs.toString()}),installHook:(${installHook.toString()}),createDebugLogger:(${createDebugLogger.toString()}),loginLabel:(${loginLabel.toString()}),manuallyBypassedChannels:${JSON.stringify([...manuallyBypassedChannels])}}`;
           const newBlobStr = `(${runWorker.toString()})(${JSON.stringify(init)},${sharedHelpers});`;
           injectedBlobUrl = URL.createObjectURL(new Blob([newBlobStr]));
           super(injectedBlobUrl, options);
@@ -4600,8 +4601,7 @@
       document.location.search
     );
     if (_manualBypassChannel) {
-      debugLog("vaft skipped — manually bypassed channel: " + _manualBypassChannel + ". No hooks or workers installed.");
-      return;
+      debugLog("VAFT hooks will remain installed but pass through manually bypassed channel: " + _manualBypassChannel);
     }
     debugLog("TwitchAdSolutions VAFT 1.22.7 loading");
     if (typeof window.twitchAdSolutionsVersion !== "undefined" && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
