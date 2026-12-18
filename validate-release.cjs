@@ -24,12 +24,12 @@ const metadata = new Map(
   [...source.matchAll(/^\/\/ @([A-Za-z][A-Za-z0-9-]*)\s+(.+)$/gm)]
     .map((match) => [match[1], match[2].trim()])
 );
-for (const key of ["name", "namespace", "version", "description", "downloadURL", "updateURL", "match", "run-at", "grant", "license"]) {
+for (const key of ["name", "namespace", "version", "description", "match", "run-at", "grant", "license"]) {
   assert.ok(metadata.has(key), `missing userscript metadata: @${key}`);
 }
-assert.equal(metadata.get("downloadURL"), metadata.get("updateURL"), "@downloadURL and @updateURL must match");
+assert.equal(metadata.has("downloadURL"), false, "candidate ZIP must not auto-update to the stable main branch");
+assert.equal(metadata.has("updateURL"), false, "candidate ZIP must not auto-update to the stable main branch");
 assert.equal(metadata.get("grant"), "none", "installable build must not request userscript grants");
-assert.match(metadata.get("downloadURL"), /^https:\/\/raw\.githubusercontent\.com\//, "install/update URL must use raw.githubusercontent.com");
 assert.equal(metadata.get("license").toLowerCase(), "mit", "userscript must retain its MIT license metadata");
 
 assert.doesNotThrow(() => new vm.Script(source, { filename: scriptPath }), "userscript must parse as JavaScript");
