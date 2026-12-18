@@ -44,7 +44,14 @@ jobs:
         run: |
           SCRIPT="dev/No-Ads-Twitch-$VERSION.user.js"
           test -f "$SCRIPT" || { echo "Missing source script: $SCRIPT"; exit 1; }
+          CURRENT_VERSION="$(grep -m1 '^// @version' dev/src/No-Ads-Twitch.user.js | awk '{print $3}')"
+          test "$CURRENT_VERSION" = "$VERSION" || {
+            echo "Canonical dev source is $CURRENT_VERSION but requested release is $VERSION."
+            exit 1
+          }
           node --check "$SCRIPT"
+          node --check dev/src/No-Ads-Twitch.user.js
+          (cd dev && npm test)
           node main/validate-release.cjs "$SCRIPT" "$VERSION"
 
   promote:
