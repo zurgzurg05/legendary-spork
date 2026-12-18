@@ -92,6 +92,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           ASSET="No-Ads-Twitch-$VERSION.zip"
+          rm -f "dist/$ASSET" "dist/$ASSET.sha256"
           zip -j "dist/$ASSET" "No-Ads-Twitch.user.js"
           (cd dist && sha256sum "$ASSET" > "$ASSET.sha256")
           test -s "dist/$ASSET"
