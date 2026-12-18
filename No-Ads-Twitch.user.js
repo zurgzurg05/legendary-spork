@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.22.0
+// @version      1.22.1
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.0
+ * VAFT maintenance build 1.22.1
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -2830,9 +2830,10 @@
   }
 
   function orderPlayerTypesByQuality(playerTypes) {
+    // Preserve backupOrder's low-quality order: picture-in-picture is the intended
+    // 360p fallback; autoplay and Android PIP remain later alternatives.
     const low = playerTypes.filter((type) => isLowQualityPlayerType(type));
     const source = playerTypes.filter((type) => !isLowQualityPlayerType(type));
-    low.sort((a,b) => a === "autoplay" ? -1 : b === "autoplay" ? 1 : 0);
     return [...low, ...source];
   }
   function getSourceDiscoveryPoolScore(streamInfo, signedOut, now = Date.now()) {
