@@ -4,6 +4,14 @@ name: Validate and package No Ads Twitch candidate
 # Publication requires a separate, explicit maintainer decision after live playback testing.
 
 on:
+  push:
+    branches:
+      - work/remaining-audit-fixes
+    paths:
+      - "No-Ads-Twitch.user.js"
+      - "validate-release.cjs"
+      - ".github/workflows/validate-candidate.yml"
+      - "LICENSE"
   workflow_dispatch:
     inputs:
       version:
