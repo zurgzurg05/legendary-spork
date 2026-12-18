@@ -6,9 +6,9 @@ This branch is the source-of-truth for development. The installable Violentmonke
 
 ## Current baseline
 
-- Development baseline: **VAFT 1.22.8**.
+- Development baseline: **VAFT 1.22.9**.
 - Canonical development source: `src/No-Ads-Twitch.user.js`.
-- Versioned build: `No-Ads-Twitch-1.22.8.user.js`.
+- Versioned build: `No-Ads-Twitch-1.22.9.user.js`.
 - Static checks: dependency-free Node.js scripts; no npm dependencies are required.
 - Install/update channel: `main`.
 
