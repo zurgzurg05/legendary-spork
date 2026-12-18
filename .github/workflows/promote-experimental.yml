@@ -43,9 +43,7 @@ jobs:
         shell: bash
         run: |
           SCRIPT="dev/No-Ads-Twitch-$VERSION.user.js"
-          ARCHIVE="dev/archives/No-Ads-Twitch-$VERSION.zip"
           test -f "$SCRIPT" || { echo "Missing source script: $SCRIPT"; exit 1; }
-          test -f "$ARCHIVE" || { echo "Missing release archive: $ARCHIVE"; exit 1; }
           node --check "$SCRIPT"
           node main/validate-release.cjs "$SCRIPT" "$VERSION"
 
@@ -165,6 +163,18 @@ jobs:
           else
             git commit -m "Publish No Ads Twitch $VERSION"
             git push origin main
+          fi
+
+      - name: Create release ZIP when the import did not supply one
+        working-directory: dev
+        env:
+          VERSION: ${{ inputs.version }}
+        shell: bash
+        run: |
+          mkdir -p archives
+          ASSET="archives/No-Ads-Twitch-$VERSION.zip"
+          if [ ! -f "$ASSET" ]; then
+            zip -j "$ASSET" "No-Ads-Twitch-$VERSION.user.js"
           fi
 
       - name: Create or update experimental pre-release (safe to rerun)
