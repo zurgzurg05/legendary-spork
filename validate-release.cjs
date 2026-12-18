@@ -43,7 +43,9 @@ const requiredContracts = [
   ["signed-in warm pool has an independent setting", /WarmSignedInBackupPool/],
   ["PS4 has a bounded cold-start priority", /PS4_COLD_START_WINDOW_MS/],
   ["backup alignment uses program-date-time", /function alignBackupMediaSequence\([\s\S]*?PROGRAM-DATE-TIME/],
-  ["warm Source discovery pauses while the page is hidden", /async function pollSourceDiscoverySessions\(streamInfo\) \{\s*if \(state\.PageHidden \|\|/]
+  ["warm Source discovery pauses while the page is hidden", /async function pollSourceDiscoverySessions\(streamInfo\) \{\s*if \(state\.PageHidden \|\|/],
+  ["page visibility is relayed to the worker", /postTwitchWorkerMessage\("UpdatePageVisibility", state\.PageHidden\)/],
+  ["worker logs warm discovery pause/resume", /Warm Source discovery " \+ \(state\.PageHidden \? "paused" : "resumed"\)/]
 ];
 for (const [description, pattern] of requiredContracts) {
   assert.match(source, pattern, description);
