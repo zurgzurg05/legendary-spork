@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.22.2
+// @version      1.22.3
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.2
+ * VAFT maintenance build 1.22.3
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -1006,10 +1006,19 @@
       '.video-player__container, .video-player, .player-controls, [data-a-target="player-play-pause-button"], [data-a-target="player-overlay-play-button"], [data-a-target="player-overlay-pause-button"]'
     );
   }
+  function isPlayerPauseControlTarget(target) {
+    const element = target?.nodeType === 1 ? target : target?.parentElement;
+    if (!element) return false;
+    return !!element.closest(
+      '[data-a-target="player-play-pause-button"], [data-a-target="player-overlay-play-button"], [data-a-target="player-overlay-pause-button"]'
+    );
+  }
   function rememberUserPauseGesture(event) {
     if (!event?.isTrusted) return;
     if (event.type === "pointerdown") {
-      if (isPlayerInteractionTarget(event.target)) {
+      // A click elsewhere in the player (video surface, quality menu, volume, etc.)
+      // is not proof that the user requested a pause. Only the play/pause controls count.
+      if (isPlayerPauseControlTarget(event.target)) {
         playerBufferState.lastUserPauseGestureAt = Date.now();
       }
       return;
@@ -1018,6 +1027,7 @@
       const key = event.key;
       if (key !== " " && key !== "Spacebar" && key?.toLowerCase() !== "k") return;
       if (event.altKey || event.ctrlKey || event.metaKey || isTextEntryTarget(event.target)) return;
+      // Keep keyboard shortcuts working when the player surface or controls have focus.
       if (isPlayerInteractionTarget(event.target) || isPlayerInteractionTarget(document.activeElement)) {
         playerBufferState.lastUserPauseGestureAt = Date.now();
       }
