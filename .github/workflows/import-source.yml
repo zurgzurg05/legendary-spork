@@ -54,15 +54,32 @@ jobs:
               raise SystemExit("Could not read a valid userscript @version")
           version = match.group(1)
 
-          text, count = re.subn(
-              r"^// @name\s+.*$",
-              "// @name          No Ads Twitch (Experimental)",
-              text,
-              count=1,
-              flags=re.M,
-          )
-          if count != 1:
-              raise SystemExit("Could not find userscript @name metadata")
+          metadata_pattern = re.compile(r"^// @([A-Za-z][A-Za-z0-9-]*)\\s+(.*)$", re.M)
+          lines = text.splitlines()
+          for i, line in enumerate(lines):
+              meta = metadata_pattern.match(line)
+              if meta:
+                  lines[i] = f"// @{meta.group(1):<13} {meta.group(2)}"
+
+          def set_meta(key, value):
+              for i, line in enumerate(lines):
+                  meta = metadata_pattern.match(line)
+                  if meta and meta.group(1) == key:
+                      lines[i] = f"// @{key:<13} {value}"
+                      return
+              license_index = next(
+                  (i for i, line in enumerate(lines) if line.startswith("// @license")),
+                  None,
+              )
+              if license_index is None:
+                  raise SystemExit(f"Missing @license metadata; cannot add @{key}")
+              lines.insert(license_index + 1, f"// @{key:<13} {value}")
+
+          install_url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js"
+          set_meta("name", "No Ads Twitch (Experimental)")
+          set_meta("downloadURL", install_url)
+          set_meta("updateURL", install_url)
+          text = "\\n".join(lines) + "\\n"
 
           renamed = Path(f"No-Ads-Twitch-{version}.user.js")
           renamed.write_text(text, encoding="utf-8")
