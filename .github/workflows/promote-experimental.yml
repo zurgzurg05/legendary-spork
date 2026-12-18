@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact userscript version to promote (example 1.22.8)
+        description: Exact userscript version to promote (example 1.22.9)
         required: true
         type: string
 
@@ -34,7 +34,7 @@ jobs:
         shell: bash
         run: |
           if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-            echo "Invalid version '$VERSION'. Use numeric dot-separated components, e.g. 1.22.8."
+            echo "Invalid version '$VERSION'. Use numeric dot-separated components, e.g. 1.22.9."
             exit 1
           fi
       - name: Validate source, archive, and release contract
