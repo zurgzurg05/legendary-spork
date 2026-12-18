@@ -2952,9 +2952,9 @@
       };
     }
     const context = streamInfo.SourceDiscoveryContexts[key];
-    const breakStartedAt = streamInfo.Break && streamInfo.Break.StartedAt;
-    if (context.BreakStartedAt !== breakStartedAt) {
-      context.BreakStartedAt = breakStartedAt;
+    const activeBreak = streamInfo.Break;
+    if (context.BreakRef !== activeBreak) {
+      context.BreakRef = activeBreak;
       context.SignedOutRefusals = 0;
     }
     return context;
