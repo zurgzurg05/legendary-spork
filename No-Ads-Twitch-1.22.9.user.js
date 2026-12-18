@@ -4338,7 +4338,11 @@
         state.StreamInfos[channel].ReloadPending = true;
       }
     } else if (data.key === "UpdatePageVisibility") {
+      const wasHidden = state.PageHidden === true;
       state.PageHidden = data.value === true;
+      if (wasHidden !== state.PageHidden) {
+        debugLog("Warm Source discovery " + (state.PageHidden ? "paused" : "resumed") + " because the Twitch tab became " + (state.PageHidden ? "hidden" : "visible"));
+      }
       if (!state.PageHidden) {
         for (const streamInfo of Object.values(state.StreamInfos)) {
           if (streamInfo && streamInfo.Break && streamInfo.SourceDiscoveryBreak === streamInfo.Break) {
