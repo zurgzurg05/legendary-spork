@@ -45,6 +45,7 @@ const requiredContracts = [
   ["backup alignment uses program-date-time", /function alignBackupMediaSequence\([\s\S]*?PROGRAM-DATE-TIME/],
   ["warm Source discovery pauses while the page is hidden", /async function pollSourceDiscoverySessions\(streamInfo\) \{\s*if \(state\.PageHidden \|\|/],
   ["page visibility is relayed to the worker", /postTwitchWorkerMessage\("UpdatePageVisibility", state\.PageHidden\)/],
+  ["initial visibility is sent after hook setup", /state\.PageHidden = !!document\.hidden;\\s*postTwitchWorkerMessage\("UpdatePageVisibility", state\.PageHidden\);/],
   ["worker logs warm discovery pause/resume", /Warm Source discovery " \+ \(state\.PageHidden \? "paused" : "resumed"\)/]
 ];
 for (const [description, pattern] of requiredContracts) {
