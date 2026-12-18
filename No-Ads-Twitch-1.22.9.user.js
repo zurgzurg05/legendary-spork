@@ -1228,6 +1228,7 @@
     document.addEventListener("pointerdown", rememberUserPauseGesture, true);
     document.addEventListener("keydown", rememberUserPauseGesture, true);
     state.PageHidden = !!document.hidden;
+    postTwitchWorkerMessage("UpdatePageVisibility", state.PageHidden);
     monitorPlayerBuffering();
     document.addEventListener("visibilitychange", () => {
       state.PageHidden = !!document.hidden;
