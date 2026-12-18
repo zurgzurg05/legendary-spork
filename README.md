@@ -4,13 +4,13 @@
 
 ## Candidate status
 
-The development candidate on **work/remaining-audit-fixes** is **1.22.10**. It is not the installable update channel. The **main** branch and its automatic-update URL are left unchanged until the maintainer explicitly approves publication.
+The development candidate on **work/remaining-audit-fixes** is **1.22.10**. Its userscript metadata intentionally omits @downloadURL and @updateURL so a manual test install cannot silently switch back to the stable main-branch build. The **main** branch and its automatic-update URL are left unchanged until the maintainer explicitly approves publication.
 
 ## Install
 
 Install or update with [Violentmonkey](https://violentmonkey.github.io/) using the current published [No Ads Twitch userscript](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js).
 
-A candidate ZIP produced by the validation workflow is a test artifact, not a published release. Do not treat static checks as proof of successful Twitch playback.
+A candidate ZIP produced by the validation workflow is a manual test artifact with automatic updates disabled, not a published release. Do not treat static checks as proof of successful Twitch playback.
 
 ## What it does
 
