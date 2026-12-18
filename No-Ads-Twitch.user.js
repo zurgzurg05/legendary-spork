@@ -2725,7 +2725,7 @@
         const sourceCandidate = sourceEncodings
           ? await fetchBackupPlaylist(sourceEncodings, readySource.playerType, currentResolution, realFetch)
           : null;
-        if (streamInfo.Break !== brk) {
+        if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
           return stripAdSegments(textStr, false, streamInfo, brk);
         }
         const sourceHasAds = sourceCandidate && backupPlaylistHasAds(sourceCandidate.m3u8);
@@ -2763,7 +2763,7 @@
         const fallbackCandidate = fallbackEncodings
           ? await fetchBackupPlaylist(fallbackEncodings, activeFallback.playerType, currentResolution, realFetch)
           : null;
-        if (streamInfo.Break !== brk) {
+        if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
           return stripAdSegments(textStr, false, streamInfo, brk);
         }
         const fallbackHasAds = fallbackCandidate && backupPlaylistHasAds(fallbackCandidate.m3u8);
@@ -2786,7 +2786,7 @@
           const safeKey = backupCacheKey(safeFallback.playerType, safeFallback.signedOut);
           const safeEncodings = streamInfo.BackupEncodingsM3U8Cache[safeKey];
           const safeCandidate = safeEncodings ? await fetchBackupPlaylist(safeEncodings, safeFallback.playerType, currentResolution, realFetch) : null;
-          if (streamInfo.Break !== brk) {
+          if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
             return stripAdSegments(textStr, false, streamInfo, brk);
           }
           const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
@@ -4488,7 +4488,7 @@
       document.location.search
     );
   }
-  var ourTwitchAdSolutionsVersion = 1226;
+  var ourTwitchAdSolutionsVersion = 122;
   function main() {
     let _isNested = false;
     try {
