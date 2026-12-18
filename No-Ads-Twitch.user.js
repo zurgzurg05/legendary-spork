@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.22.1
+// @version      1.22.2
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.1
+ * VAFT maintenance build 1.22.2
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
