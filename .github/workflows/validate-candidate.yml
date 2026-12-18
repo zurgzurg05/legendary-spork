@@ -82,7 +82,7 @@ jobs:
 
           node --check "No-Ads-Twitch.user.js"
           node --check "validate-release.cjs"
-          node "validate-release.cjs" "No-Ads-Twitch.user.js" "$VERSION"
+          node "validate-release.cjs" "No-Ads-Twitch.user.js" "$ACTUAL_VERSION"
 
       - name: Build ZIP and checksum
         env:
