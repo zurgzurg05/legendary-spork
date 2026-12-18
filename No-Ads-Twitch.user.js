@@ -1081,8 +1081,8 @@
     } catch {
     }
   }
-  var PIP_PLAYBACK_STARTUP_MS = 10e3;
-  var PIP_PLAYBACK_STALL_MS = 6e3;
+  var PIP_PLAYBACK_STARTUP_MS = 5e3;
+  var PIP_PLAYBACK_STALL_MS = 5e3;
   var PIP_PLAYBACK_MIN_PROGRESS_S = 1.25;
 
   function startPipBackupPlaybackWatch(value) {
