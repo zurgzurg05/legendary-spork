@@ -217,6 +217,8 @@
       Ps4Backup: true,
       // When every backup of one token kind has ads, probe the other kind in the same search.
       SwitchBackupLogin: true,
+      // Independently control background discovery of signed-in Source sessions.
+      WarmSignedInBackupPool: true,
       // Keep a backup's ad session briefly; after 60s, replace one stale session at a time.
       KeepBackupSessions: true,
       StaggeredBackupSessions: true,
@@ -514,6 +516,12 @@
       when: "false",
       field: "SwitchBackupLogin",
       message: "SwitchBackupLogin disabled via localStorage — backup searches stay with their initial token kind"
+    },
+    {
+      key: "warmSignedInBackupPool",
+      when: "false",
+      field: "WarmSignedInBackupPool",
+      message: "WarmSignedInBackupPool disabled via localStorage — background discovery will not pre-warm signed-in Source sessions"
     },
     {
       key: "keepBackupSessions",
@@ -3327,7 +3335,10 @@
       if (!streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break) return;
       const pools = [];
       if (state.SignedOutBackupTokens) pools.push(true);
-      if (!state.SignedOutBackupTokens || state.SwitchBackupLogin) pools.push(false);
+      if (state.WarmSignedInBackupPool &&
+          (!state.SignedOutBackupTokens || state.SwitchBackupLogin)) {
+        pools.push(false);
+      }
 
       for (let i = 0; i < pools.length; i++) {
         if (!streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break) break;
