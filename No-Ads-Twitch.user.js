@@ -2842,6 +2842,7 @@
       }
 
       if (backup) {
+        backup.m3u8 = alignBackupMediaSequence(backup.m3u8, textStr, backup.playerType, brk);
         textStr = backup.m3u8;
         commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
         textStr = stripAdSegments(textStr, isCodecMismatch(currentResolution.Codecs, backup.codecs), streamInfo, brk);
@@ -2892,6 +2893,7 @@
       return textStr;
     }
     if (backup) {
+      backup.m3u8 = alignBackupMediaSequence(backup.m3u8, textStr, backup.playerType, brk);
       textStr = backup.m3u8;
       commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
       if (isLowQualityPlayerType(backup.playerType)) {
@@ -3080,6 +3082,88 @@
   function getPlaylistMediaSequence(m3u8) {
     const match = String(m3u8 || "").match(/^#EXT-X-MEDIA-SEQUENCE:(\d+)\s*$/m);
     return match ? Number(match[1]) : null;
+  }
+
+  function getPlaylistProgramDateTimeline(m3u8) {
+    const mediaSequence = getPlaylistMediaSequence(m3u8);
+    if (mediaSequence === null) return [];
+    const segments = [];
+    const lines = String(m3u8 || "").split(/\r?\n/);
+    let currentProgramTime = null;
+    let pendingDuration = null;
+    let segmentIndex = 0;
+    for (const line of lines) {
+      if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
+        const timestamp = Date.parse(line.slice("#EXT-X-PROGRAM-DATE-TIME:".length).trim());
+        currentProgramTime = Number.isFinite(timestamp) ? timestamp : null;
+      } else if (line.startsWith("#EXTINF:")) {
+        const duration = Number.parseFloat(line.slice("#EXTINF:".length).split(",")[0]);
+        pendingDuration = Number.isFinite(duration) && duration > 0 ? duration : null;
+      } else if (pendingDuration !== null && line.trim() && !line.startsWith("#")) {
+        if (currentProgramTime !== null) {
+          segments.push({
+            sequence: mediaSequence + segmentIndex,
+            timestamp: currentProgramTime,
+            index: segmentIndex
+          });
+          currentProgramTime += pendingDuration * 1e3;
+        }
+        segmentIndex++;
+        pendingDuration = null;
+      }
+    }
+    return segments;
+  }
+
+  function alignBackupMediaSequence(backupText, nativeText, playerType, brk) {
+    const backupSequence = getPlaylistMediaSequence(backupText);
+    const nativeSequence = getPlaylistMediaSequence(nativeText);
+    if (backupSequence === null || nativeSequence === null || backupSequence === nativeSequence) return backupText;
+
+    const backupTimeline = getPlaylistProgramDateTimeline(backupText);
+    const nativeTimeline = getPlaylistProgramDateTimeline(nativeText);
+    let best = null;
+    for (const nativeSegment of nativeTimeline) {
+      for (const backupSegment of backupTimeline) {
+        const delta = Math.abs(nativeSegment.timestamp - backupSegment.timestamp);
+        if (delta <= 500 && (!best || delta < best.delta ||
+            delta === best.delta && nativeSegment.timestamp > best.timestamp)) {
+          best = { nativeSegment, backupSegment, delta, timestamp: nativeSegment.timestamp };
+        }
+      }
+    }
+
+    const diagnosticKey = playerType + "|" +
+      (!nativeTimeline.length || !backupTimeline.length ? "missing-program-date-time" : best ? "aligned" : "no-overlap");
+    if (!best) {
+      if (brk && brk.LastSequenceAlignmentDiagnostic !== diagnosticKey) {
+        brk.LastSequenceAlignmentDiagnostic = diagnosticKey;
+        debugLog("Media sequence alignment skipped for " + playerType +
+          (diagnosticKey.endsWith("missing-program-date-time")
+            ? " — one or both playlists lack PROGRAM-DATE-TIME"
+            : " — no matching program-time segment was found"));
+      }
+      return backupText;
+    }
+
+    const alignedSequence = best.nativeSegment.sequence - best.backupSegment.index;
+    if (!Number.isSafeInteger(alignedSequence) || alignedSequence < 0) {
+      if (brk && brk.LastSequenceAlignmentDiagnostic !== playerType + "|invalid-offset") {
+        brk.LastSequenceAlignmentDiagnostic = playerType + "|invalid-offset";
+        debugLog("Media sequence alignment skipped for " + playerType + " — calculated offset was invalid");
+      }
+      return backupText;
+    }
+    if (alignedSequence === backupSequence) return backupText;
+    if (brk && brk.LastSequenceAlignmentDiagnostic !== diagnosticKey) {
+      brk.LastSequenceAlignmentDiagnostic = diagnosticKey;
+      debugLog("Aligned " + playerType + " media sequence " + backupSequence + " → " +
+        alignedSequence + " using matching PROGRAM-DATE-TIME (Δ" + best.delta + "ms)");
+    }
+    return backupText.replace(
+      /^#EXT-X-MEDIA-SEQUENCE:\d+\s*$/m,
+      "#EXT-X-MEDIA-SEQUENCE:" + alignedSequence
+    );
   }
 
   var BACKUP_SEARCH_MAX_WAIT_MS = 3e3;
