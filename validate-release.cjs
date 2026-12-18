@@ -25,7 +25,7 @@ const metadata = new Map(
     .map((match) => [match[1], match[2].trim()])
 );
 for (const key of ["name", "namespace", "version", "description", "downloadURL", "updateURL", "match", "run-at", "grant", "license"]) {
-  assert.ok(metadata.has(key), \`missing userscript metadata: @\${key}\`);
+  assert.ok(metadata.has(key), `missing userscript metadata: @${key}`);
 }
 assert.equal(metadata.get("downloadURL"), metadata.get("updateURL"), "@downloadURL and @updateURL must match");
 assert.equal(metadata.get("grant"), "none", "installable build must not request userscript grants");
@@ -71,12 +71,12 @@ const { getPlaylistMediaSequence, alignPlaylistMediaSequence } = helperContext._
 
 function makePlaylist(sequence, startMs, options = {}) {
   const { withProgramDateTime = true, count = 4, durationSeconds = 2 } = options;
-  const lines = ["#EXTM3U", \`#EXT-X-MEDIA-SEQUENCE:\${sequence}\`];
+  const lines = ["#EXTM3U", `#EXT-X-MEDIA-SEQUENCE:${sequence}`];
   for (let i = 0; i < count; i++) {
     if (withProgramDateTime) {
       lines.push("#EXT-X-PROGRAM-DATE-TIME:" + new Date(startMs + i * durationSeconds * 1000).toISOString());
     }
-    lines.push(\`#EXTINF:\${durationSeconds.toFixed(1)},\`, \`segment-\${i}.ts\`);
+    lines.push(`#EXTINF:${durationSeconds.toFixed(1)},`, `segment-${i}.ts`);
   }
   return lines.join("\n");
 }
@@ -111,4 +111,4 @@ const malformed = "#EXTM3U\n#EXTINF:2.0,\nsegment.ts";
 assert.equal(alignPlaylistMediaSequence(malformed, native, "test-no-sequence", {}), malformed,
   "playlist without a media sequence must be preserved byte-for-byte");
 
-console.log(\`Validated No Ads Twitch \${expectedVersion}: metadata, JavaScript syntax, bypass, polling, privacy, DOM, PS4 and bidirectional sequence contracts passed.\`);
+console.log(`Validated No Ads Twitch ${expectedVersion}: metadata, JavaScript syntax, bypass, polling, privacy, DOM, PS4 and bidirectional sequence contracts passed.`);
