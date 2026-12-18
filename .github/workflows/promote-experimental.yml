@@ -30,7 +30,7 @@ jobs:
           node-version: 22
       - name: Validate version input
         env:
-          VERSION: \${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
@@ -39,7 +39,7 @@ jobs:
           fi
       - name: Validate source, archive, and release contract
         env:
-          VERSION: \${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           SCRIPT="dev/No-Ads-Twitch-$VERSION.user.js"
@@ -67,7 +67,7 @@ jobs:
           path: main
       - name: Prepare installable script and README
         env:
-          VERSION: \${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           python - <<'PY'
@@ -154,7 +154,7 @@ jobs:
       - name: Commit installable script to main (safe to rerun)
         working-directory: main
         env:
-          VERSION: \${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           git config user.name "github-actions[bot]"
@@ -170,8 +170,8 @@ jobs:
       - name: Create or update experimental pre-release (safe to rerun)
         working-directory: dev
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          VERSION: \${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           NOTES_FILE="$RUNNER_TEMP/no-ads-twitch-release-notes.md"
