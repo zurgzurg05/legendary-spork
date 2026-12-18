@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: validate-package-\${{ github.ref }}
+  group: validate-package-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -27,7 +27,7 @@ jobs:
       - name: Checkout the exact candidate revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
 
       - name: Set up Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -36,7 +36,7 @@ jobs:
 
       - name: Validate input and candidate files
         env:
-          VERSION: \${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -74,7 +74,7 @@ jobs:
 
       - name: Build ZIP and checksum
         env:
-          VERSION: \${{ inputs.version }}
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -88,9 +88,9 @@ jobs:
       - name: Upload validation artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: No-Ads-Twitch-\${{ inputs.version }}
+          name: No-Ads-Twitch-${{ inputs.version }}
           path: |
-            dist/No-Ads-Twitch-\${{ inputs.version }}.zip
-            dist/No-Ads-Twitch-\${{ inputs.version }}.zip.sha256
+            dist/No-Ads-Twitch-${{ inputs.version }}.zip
+            dist/No-Ads-Twitch-${{ inputs.version }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
