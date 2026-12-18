@@ -91,7 +91,7 @@ assert.equal(getPlaylistMediaSequence(alignPlaylistMediaSequence(native, backup,
 
 const shiftedReference = makePlaylist(700, t0 + 4000, { count: 3 });
 const shiftedTarget = makePlaylist(100, t0, { count: 5 });
-assert.equal(getPlaylistMediaSequence(alignPlaylistMediaSequence(shiftedTarget, shiftedReference, "test-overlap", {})), 102,
+assert.equal(getPlaylistMediaSequence(alignPlaylistMediaSequence(shiftedTarget, shiftedReference, "test-overlap", {})), 698,
   "partially overlapping sliding windows should align using the shared segment index");
 
 const missingPdt = makePlaylist(77, t0, { withProgramDateTime: false });
@@ -102,8 +102,9 @@ const noOverlap = makePlaylist(88, t0 + 60_000);
 assert.equal(getPlaylistMediaSequence(alignPlaylistMediaSequence(noOverlap, native, "test-no-overlap", {})), 88,
   "alignment must not guess when playlists have no common program time");
 
+const lowSequenceReference = makePlaylist(1, t0);
 const invalidNegative = makePlaylist(3, t0 - 6000, { count: 4 });
-assert.equal(getPlaylistMediaSequence(alignPlaylistMediaSequence(invalidNegative, native, "test-negative", {})), 3,
+assert.equal(getPlaylistMediaSequence(alignPlaylistMediaSequence(invalidNegative, lowSequenceReference, "test-negative", {})), 3,
   "alignment must not create negative media sequence values");
 
 const malformed = "#EXTM3U\n#EXTINF:2.0,\nsegment.ts";
