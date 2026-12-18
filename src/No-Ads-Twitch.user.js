@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace     TwitchAdSolutions-VAFT
-// @version       1.22.8
+// @version       1.22.9
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author        zurgzurg05
 // @license       MIT
@@ -13,7 +13,7 @@
 // @grant         none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.8
+ * VAFT maintenance build 1.22.9
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -227,6 +227,8 @@
       SwitchBackupLogin: true,
       // Independently control background discovery of signed-in Source sessions.
       WarmSignedInBackupPool: true,
+      // Background Source discovery should stop making requests while this tab is hidden.
+      PageHidden: false,
       // Keep a backup's ad session briefly; after 60s, replace one stale session at a time.
       KeepBackupSessions: true,
       StaggeredBackupSessions: true,
@@ -1225,8 +1227,11 @@
   function startBufferMonitor() {
     document.addEventListener("pointerdown", rememberUserPauseGesture, true);
     document.addEventListener("keydown", rememberUserPauseGesture, true);
+    state.PageHidden = !!document.hidden;
     monitorPlayerBuffering();
     document.addEventListener("visibilitychange", () => {
+      state.PageHidden = !!document.hidden;
+      postTwitchWorkerMessage("UpdatePageVisibility", state.PageHidden);
       if (!document.hidden && !pendingTick) {
         pendingTick = true;
         setTimeout(() => {
@@ -3265,12 +3270,14 @@
   }
 
   async function pollSourceDiscoveryPool(streamInfo, signedOut, currentResolution, realFetch) {
+    if (state.PageHidden) return;
     const discoveryContext = createSourceDiscoveryContext(streamInfo, signedOut);
     streamInfo.SourceDiscoveryStatuses ||= Object.create(null);
     streamInfo.SourceDiscoveryRetryAt ||= Object.create(null);
 
     // Probe every Source candidate. The best clean result is selected after all checks finish.
     const checks = SOURCE_DISCOVERY_PLAYER_TYPES.map(async (playerType) => {
+      if (state.PageHidden) return;
       const cacheKey = backupCacheKey(playerType, signedOut);
       const now = Date.now();
       // The best-known clean candidate remains hot at the normal 10s cadence.
@@ -3288,6 +3295,7 @@
 
         if (!encodingsM3u8) {
           const fetched = await fetchBackupEncodings(streamInfo, discoveryContext, playerType, realFetch, signedOut, cacheKey);
+          if (state.PageHidden || streamInfo.Break !== streamInfo.SourceDiscoveryBreak) return;
           if (typeof fetched !== "string" || fetched === "missing-token") {
             const failedAt = Date.now();
             streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 15e3;
@@ -3305,6 +3313,7 @@
         }
 
         const candidate = await fetchBackupPlaylist(encodingsM3u8, playerType, currentResolution, realFetch);
+        if (state.PageHidden || streamInfo.Break !== streamInfo.SourceDiscoveryBreak) return;
         if (!candidate) {
           const failedAt = Date.now();
           streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 5e3;
@@ -3418,7 +3427,7 @@
   }
 
   async function pollSourceDiscoverySessions(streamInfo) {
-    if (!streamInfo || !streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break || streamInfo.SourceDiscoveryBusy) return;
+    if (state.PageHidden || !streamInfo || !streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break || streamInfo.SourceDiscoveryBusy) return;
     if (Date.now() - streamInfo.LastSeenAt > SOURCE_DISCOVERY_IDLE_TIMEOUT_MS) {
       stopSourceDiscoverySessions(streamInfo);
       return;
@@ -3441,7 +3450,7 @@
       }
 
       for (let i = 0; i < pools.length; i++) {
-        if (!streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break) break;
+        if (state.PageHidden || !streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break) break;
         if (i > 0) await new Promise((resolve) => setTimeout(resolve, SOURCE_DISCOVERY_POOL_STAGGER_MS));
         await pollSourceDiscoveryPool(streamInfo, pools[i], currentResolution, realFetch);
       }
@@ -4328,6 +4337,17 @@
       for (const channel in state.StreamInfos) {
         state.StreamInfos[channel].ReloadPending = true;
       }
+    } else if (data.key === "UpdatePageVisibility") {
+      state.PageHidden = data.value === true;
+      if (!state.PageHidden) {
+        for (const streamInfo of Object.values(state.StreamInfos)) {
+          if (streamInfo && streamInfo.Break && streamInfo.SourceDiscoveryBreak === streamInfo.Break) {
+            pollSourceDiscoverySessions(streamInfo).catch((err) =>
+              debugLog("Source discovery resume failed: " + (err && err.message || err))
+            );
+          }
+        }
+      }
     } else if (data.key === "PipPlaybackFailed") {
       const value = data.value;
       if (!value || !Number.isFinite(value.breakStartedAt)) return;
@@ -4681,7 +4701,7 @@
       document.location.search
     );
   }
-  var ourTwitchAdSolutionsVersion = 124;
+  var ourTwitchAdSolutionsVersion = 125;
   function main() {
     let _isNested = false;
     try {
@@ -4715,7 +4735,7 @@
     if (_manualBypassChannel) {
       debugLog("VAFT hooks will remain installed but pass through manually bypassed channel: " + _manualBypassChannel);
     }
-    debugLog("TwitchAdSolutions VAFT 1.22.8 loading");
+    debugLog("TwitchAdSolutions VAFT 1.22.9 loading");
     if (typeof window.twitchAdSolutionsVersion !== "undefined" && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
       debugLog(
         "CONFLICT: vaft v" + ourTwitchAdSolutionsVersion + " skipped — another script already active (v" + window.twitchAdSolutionsVersion + "). Remove duplicate scripts."
