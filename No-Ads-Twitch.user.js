@@ -2928,6 +2928,7 @@
     return true;
   }
   var PS4_MAX_CONSECUTIVE_FAILURES = 3;
+  var PS4_COLD_START_WINDOW_MS = 90 * 1e3;
   function notePs4Outcome(playerType, gotPlaylist) {
     if (playerType !== "site-ps4") return;
     if (gotPlaylist) {
@@ -2958,9 +2959,15 @@
         debugLog("Android Source backup enabled — probing site-android after the standard Source candidates");
       }
     }
+    const isColdStart = Number.isFinite(streamInfo.CreatedAt) &&
+      Date.now() - streamInfo.CreatedAt < PS4_COLD_START_WINDOW_MS;
     if (state.Ps4Backup) {
-      if (!brk.IsMidroll) {
+      if (!brk.IsMidroll || isColdStart) {
         types.unshift("site-ps4");
+        if (brk.IsMidroll && isColdStart && !brk.LoggedPs4ColdStartPriority) {
+          brk.LoggedPs4ColdStartPriority = true;
+          debugLog("site-ps4 kept first during the first 90s of this player session, despite a MIDROLL label");
+        }
       } else {
         const embedIndex = types.indexOf("embed");
         types.splice(embedIndex >= 0 ? embedIndex + 1 : state.BackupPlayerTypes.length, 0, "site-ps4");
@@ -3005,7 +3012,7 @@
     }
     // This is a preroll-specific candidate; keep it first after all other priority
     // reordering so a previously pinned web type cannot silently demote it.
-    if (state.Ps4Backup && !brk.IsMidroll) moveToFront("site-ps4");
+    if (state.Ps4Backup && (!brk.IsMidroll || isColdStart)) moveToFront("site-ps4");
     return types;
   }
 
@@ -3946,6 +3953,7 @@
   function createStreamInfo(channelName, encodingsM3u8, usherParams) {
     return {
       ChannelName: channelName,
+      CreatedAt: Date.now(),
       LastSeenAt: Date.now(),
       EncodingsM3U8: encodingsM3u8,
       UsherParams: usherParams,
