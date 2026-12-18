@@ -1087,9 +1087,9 @@
 
   function startPipBackupPlaybackWatch(value) {
     if (!value || value.playerType !== "picture-by-picture" ||
-        typeof value.channelName !== "string" || !Number.isFinite(value.breakStartedAt)) return;
+        !Number.isFinite(value.breakStartedAt)) return;
     playerBufferState.pipBackupWatch = {
-      channelName: value.channelName,
+      channelName: typeof value.channelName === "string" ? value.channelName : "",
       breakStartedAt: value.breakStartedAt,
       startedAt: Date.now(),
       lastProgressAt: Date.now(),
@@ -1276,6 +1276,7 @@
   }
   function onChannelChange(channelName) {
     playerBufferState.channelName = channelName;
+    playerBufferState.pipBackupWatch = null;
     playerBufferState.hasStreamStarted = false;
     resetStallLadder(playerBufferState.stall);
     playerBufferState.userPauseIntent = false;
@@ -3746,6 +3747,7 @@
       streamInfo.ConsecutiveZeroStripBreaks = 0;
     }
     const action = decideBreakEndAction(streamInfo, brk, state);
+    postToPage({ key: "StopPipBackupPlaybackWatch", value: { breakStartedAt: brk.StartedAt } });
     streamInfo.Break = null;
     stopSourceDiscoverySessions(streamInfo);
     streamInfo.ActiveFallbackBackup = null;
@@ -4095,8 +4097,14 @@
       }
     } else if (data.key === "PipPlaybackFailed") {
       const value = data.value;
-      if (!value || typeof value.channelName !== "string" || !Number.isFinite(value.breakStartedAt)) return;
-      const streamInfo = state.StreamInfos[value.channelName];
+      if (!value || !Number.isFinite(value.breakStartedAt)) return;
+      let streamInfo = value.channelName ? state.StreamInfos[value.channelName] : null;
+      if (!streamInfo || !streamInfo.Break || streamInfo.Break.StartedAt !== value.breakStartedAt) {
+        streamInfo = Object.values(state.StreamInfos).find((candidate) =>
+          candidate && candidate.Break && candidate.Break.StartedAt === value.breakStartedAt &&
+          (!value.channelName || candidate.ChannelName === value.channelName)
+        ) || null;
+      }
       const brk = streamInfo && streamInfo.Break;
       if (!brk || brk.StartedAt !== value.breakStartedAt ||
           brk.UnusableBackupPlayerTypes.has("picture-by-picture")) return;
