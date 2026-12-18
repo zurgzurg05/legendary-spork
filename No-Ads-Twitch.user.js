@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.22.5
+// @version      1.22.7
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.5
+ * VAFT maintenance build 1.22.7
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -335,7 +335,6 @@
     vaftEverUnmuted: false,
     hasHadData: false,
     adStall: { phase: "idle" },
-    lastAdStallReloadAt: 0,
     wedgeWasInAdBreak: false,
     wedge: { phase: "disarmed" }
   };
@@ -1097,10 +1096,11 @@
       progressSeconds: 0,
       progressSamples: 0,
       confirmedPlayback: false,
+      player: null,
       video: null,
       suspendedAt: 0
     };
-    debugLog("PIP selected — verifying actual video playback before treating the 360p fallback as working");
+    debugLog("PIP selected — verifying playback on Twitch's active player before treating the 360p fallback as working");
   }
 
   function stopPipBackupPlaybackWatch(value) {
@@ -1129,7 +1129,12 @@
       return;
     }
     const now = Date.now();
-    if (document.hidden || playerBufferState.userPauseIntent) {
+    // Hidden tabs, intentional pauses, and Twitch's switch/reload grace all suspend
+    // the watchdog clock. The 5s startup window begins only when playback can be judged.
+    const inTransitionGrace =
+      within(playerBufferState.lastBackupSwitchAt, BACKUP_SWITCH_GRACE_MS) ||
+      within(playerBufferState.lastReloadAt, RELOAD_GRACE_MS);
+    if (document.hidden || playerBufferState.userPauseIntent || inTransitionGrace) {
       if (!watch.suspendedAt) watch.suspendedAt = now;
       return;
     }
@@ -1142,18 +1147,26 @@
       watch.progressSamples = 0;
       watch.suspendedAt = 0;
     }
-    // The ad-start transition and a player reload both get their own grace period.
-    if (within(playerBufferState.lastBackupSwitchAt, BACKUP_SWITCH_GRACE_MS) ||
-        within(playerBufferState.lastReloadAt, RELOAD_GRACE_MS)) return;
 
-    const video = getPlayerVideoElement();
-    if (!video || video.ended) {
+    // Observe the video exposed by Twitch's active React player, not an unrelated
+    // non-hidden video elsewhere on the page (for example an extension/ad element).
+    let player = null;
+    let video = null;
+    try {
+      player = runtime.playerForMonitoringBuffering?.player || null;
+      video = player?.getHTMLVideoElement?.() || null;
+    } catch {
+      player = null;
+      video = null;
+    }
+    if (!player || !video || video.ended) {
       if (now - watch.startedAt >= PIP_PLAYBACK_STARTUP_MS) {
-        failPipBackupPlayback(watch, "no active video element after startup grace");
+        failPipBackupPlayback(watch, "Twitch player video unavailable during startup grace");
       }
       return;
     }
-    if (watch.video !== video) {
+    if (watch.player !== player || watch.video !== video) {
+      watch.player = player;
       watch.video = video;
       watch.lastCurrentTime = Number.isFinite(video.currentTime) ? video.currentTime : null;
       watch.lastProgressAt = now;
@@ -1439,7 +1452,7 @@
         playerBufferState.adStall = { phase: "idle" };
         return;
       }
-      if (within(playerBufferState.lastAdStallReloadAt, AD_STALL_COOLDOWN_MS) || within(playerBufferState.lastReloadAt, AD_STALL_COOLDOWN_MS) || !playerBufferState.hasHadData) {
+      if (within(playerBufferState.lastReloadAt, AD_STALL_COOLDOWN_MS) || !playerBufferState.hasHadData) {
         return;
       }
       const stall = playerBufferState.adStall;
@@ -1555,27 +1568,45 @@
         }
         if (typeof body === "string" && body.includes("PlaybackAccessToken")) {
           try {
-            let rewrittenBody = body;
             const newBody = JSON.parse(body);
-            if (body.includes("picture-by-picture")) {
-              // Suppress Twitch's own picture-by-picture token request; VAFT obtains
-              // that backup through its separate token path when it is needed.
-              rewrittenBody = "";
-            } else if (state.ForceAccessTokenPlayerType) {
+            const isBatch = Array.isArray(newBody);
+            const originalOperations = isBatch ? newBody : [newBody];
+            const operations = originalOperations.filter((operation) =>
+              !(operation?.operationName === "PlaybackAccessToken" &&
+                operation?.variables?.playerType === "picture-by-picture")
+            );
+            const suppressedPipRequests = originalOperations.length - operations.length;
+            let rewrittenBody = body;
+
+            if (suppressedPipRequests > 0) {
+              // Suppress only Twitch's own PIP token operation. Preserve unrelated
+              // operations if Twitch sends a mixed GraphQL batch.
+              rewrittenBody = operations.length
+                ? JSON.stringify(isBatch ? operations : operations[0])
+                : "";
+              debugLog("Suppressed Twitch PIP token request" +
+                (operations.length ? " while preserving " + operations.length + " other GraphQL operation(s)" : ""));
+            }
+
+            if (state.ForceAccessTokenPlayerType && operations.length > 0) {
               let replacedPlayerType = "";
-              const operations = Array.isArray(newBody) ? newBody : [newBody];
+              let changedPlayerType = false;
               for (const operation of operations) {
+                if (operation?.operationName !== "PlaybackAccessToken") continue;
                 const playerType = operation?.variables?.playerType;
                 if (playerType && playerType !== state.ForceAccessTokenPlayerType) {
                   replacedPlayerType = playerType;
                   operation.variables.playerType = state.ForceAccessTokenPlayerType;
+                  changedPlayerType = true;
                 }
               }
-              if (replacedPlayerType) {
+              if (changedPlayerType) {
                 debugLog(
                   `Replaced '${replacedPlayerType}' player type with '${state.ForceAccessTokenPlayerType}' player type`
                 );
-                rewrittenBody = JSON.stringify(newBody);
+                rewrittenBody = operations.length
+                  ? JSON.stringify(isBatch ? operations : operations[0])
+                  : "";
               }
             }
             if (rewrittenBody !== body) {
@@ -2119,7 +2150,6 @@
       LoggedAdAttributes: false,
       LoggedUnknownSignifiers: false,
       LoggedContamReorder: false,
-      LoggedAutoplayOrder: false,
       LoggedEarlyReloadHeld: false,
       SignedOutDeviceId: randomDeviceId(),
       SignedOutRefusals: 0,
@@ -2695,21 +2725,31 @@
         const sourceCandidate = sourceEncodings
           ? await fetchBackupPlaylist(sourceEncodings, readySource.playerType, currentResolution, realFetch)
           : null;
+        if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
+          return stripAdSegments(textStr, false, streamInfo, brk);
+        }
         const sourceHasAds = sourceCandidate && backupPlaylistHasAds(sourceCandidate.m3u8);
-        const sourceMarkerOver = sourceCandidate && getLiveMarkerAdOver(sourceCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
-        const sourceValid = sourceCandidate && !sourceHasAds &&
-          (!hasAdTags(sourceCandidate.m3u8) || sourceMarkerOver) &&
-          !isCodecMismatch(currentResolution.Codecs, sourceCandidate.codecs) &&
-          countUsableLiveSegments(sourceCandidate.m3u8) > 0;
-        if (sourceValid) {
-          if (hasAdTags(sourceCandidate.m3u8)) blankHeldAdSegments(sourceCandidate.m3u8);
-          backup = { ...sourceCandidate, signedOut: readySource.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
-          debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") passed a fresh pre-switch check — upgrading from 360p");
+        const sourceRejectionReason = getBackupPlaylistRejectionReason(sourceCandidate, currentResolution);
+        const sourceValid = !sourceRejectionReason;
+        const sourceConfirmation = sourceValid
+          ? await confirmStableBackupPlaylist(sourceCandidate, sourceEncodings, readySource.playerType, currentResolution, realFetch)
+          : null;
+        if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
+          return stripAdSegments(textStr, false, streamInfo, brk);
+        }
+        if (sourceValid && sourceConfirmation && sourceConfirmation.candidate) {
+          const confirmedSource = sourceConfirmation.candidate;
+          if (hasAdTags(confirmedSource.m3u8)) blankHeldAdSegments(confirmedSource.m3u8);
+          backup = { ...confirmedSource, signedOut: readySource.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+          debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") passed two fresh playlist checks — upgrading from 360p");
           stopSourceDiscoverySessions(streamInfo);
           streamInfo.ActiveFallbackBackup = { playerType: readySource.playerType, signedOut: readySource.signedOut, brk, fallbackBackup: activeFallback.fallbackBackup || activeFallback };
         } else {
+          const rejectionReason = sourceRejectionReason || sourceConfirmation?.reason || "second playlist snapshot unavailable";
+          const rejectedForAds = !!sourceHasAds || rejectionReason.includes("ad markers") || rejectionReason.includes("ad tags");
+          debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") rejected before upgrade: " + rejectionReason);
           const history = streamInfo.SourceCandidateHistory[sourceKey];
-          if (sourceHasAds) history.adLadenCount++;
+          if (rejectedForAds) history.adLadenCount++;
           else history.failedCount++;
           history.cleanStreak = 0;
           const status = streamInfo.SourceDiscoveryStatuses[sourceKey];
@@ -2717,8 +2757,8 @@
             status.clean = false;
             status.candidateClean = false;
             status.checkedAt = Date.now();
-            status.hasAds = !!sourceHasAds;
-            status.failed = !sourceHasAds;
+            status.hasAds = rejectedForAds;
+            status.failed = !rejectedForAds;
           }
         }
       }
@@ -2727,16 +2767,42 @@
       if (!backup) {
         const fallbackKey = backupCacheKey(activeFallback.playerType, activeFallback.signedOut);
         const fallbackEncodings = streamInfo.BackupEncodingsM3U8Cache[fallbackKey];
-        const fallbackCandidate = fallbackEncodings
+        let fallbackCandidate = fallbackEncodings
           ? await fetchBackupPlaylist(fallbackEncodings, activeFallback.playerType, currentResolution, realFetch)
           : null;
-        const fallbackHasAds = fallbackCandidate && backupPlaylistHasAds(fallbackCandidate.m3u8);
-        const fallbackMarkerOver = fallbackCandidate && getLiveMarkerAdOver(fallbackCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+        if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
+          return stripAdSegments(textStr, false, streamInfo, brk);
+        }
+        let fallbackRejectionReason = brk.UnusableBackupPlayerTypes.has(activeFallback.playerType)
+          ? "player type already marked unusable"
+          : getBackupPlaylistRejectionReason(fallbackCandidate, currentResolution);
+
+        // A single bad PIP manifest refresh is not enough to abandon a player that was
+        // already committed. Confirm the rejection with one independent refresh first.
+        if (activeFallback.playerType === "picture-by-picture" &&
+            !brk.UnusableBackupPlayerTypes.has(activeFallback.playerType) &&
+            fallbackRejectionReason && fallbackRejectionReason !== "codec mismatch" &&
+            fallbackEncodings) {
+          const firstFallbackRejectionReason = fallbackRejectionReason;
+          await new Promise((resolve) => setTimeout(resolve, BACKUP_STABILITY_CONFIRM_DELAY_MS));
+          const retryCandidate = await fetchBackupPlaylist(fallbackEncodings, activeFallback.playerType, currentResolution, realFetch);
+          if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
+            return stripAdSegments(textStr, false, streamInfo, brk);
+          }
+          const retryRejectionReason = getBackupPlaylistRejectionReason(retryCandidate, currentResolution);
+          if (!retryRejectionReason) {
+            fallbackCandidate = retryCandidate;
+            fallbackRejectionReason = null;
+            debugLog("PIP playlist refresh was initially rejected (" + firstFallbackRejectionReason + ") but the independent retry was valid — keeping PIP active");
+          } else {
+            fallbackRejectionReason = "first refresh: " + firstFallbackRejectionReason + "; independent retry: " + retryRejectionReason;
+          }
+        }
         const fallbackValid = !brk.UnusableBackupPlayerTypes.has(activeFallback.playerType) &&
-          fallbackCandidate && !fallbackHasAds &&
-          (!hasAdTags(fallbackCandidate.m3u8) || fallbackMarkerOver) &&
-          !isCodecMismatch(currentResolution.Codecs, fallbackCandidate.codecs) &&
-          countUsableLiveSegments(fallbackCandidate.m3u8) > 0;
+          !fallbackRejectionReason;
+        if (!fallbackValid && activeFallback.playerType !== "picture-by-picture") {
+          debugLog("Active backup playlist rejected (" + activeFallback.playerType + "): " + fallbackRejectionReason);
+        }
         if (fallbackValid) {
           if (hasAdTags(fallbackCandidate.m3u8)) blankHeldAdSegments(fallbackCandidate.m3u8);
           backup = { ...fallbackCandidate, signedOut: activeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
@@ -2750,18 +2816,18 @@
           const safeKey = backupCacheKey(safeFallback.playerType, safeFallback.signedOut);
           const safeEncodings = streamInfo.BackupEncodingsM3U8Cache[safeKey];
           const safeCandidate = safeEncodings ? await fetchBackupPlaylist(safeEncodings, safeFallback.playerType, currentResolution, realFetch) : null;
-          const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
-          const safeMarkerOver = safeCandidate && getLiveMarkerAdOver(safeCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
-          if (!brk.UnusableBackupPlayerTypes.has(safeFallback.playerType) &&
-              safeCandidate && !safeHasAds &&
-              (!hasAdTags(safeCandidate.m3u8) || safeMarkerOver) &&
-              !isCodecMismatch(currentResolution.Codecs, safeCandidate.codecs) &&
-              countUsableLiveSegments(safeCandidate.m3u8) > 0) {
+          if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
+            return stripAdSegments(textStr, false, streamInfo, brk);
+          }
+          const safeRejectionReason = getBackupPlaylistRejectionReason(safeCandidate, currentResolution);
+          if (!safeRejectionReason) {
             if (hasAdTags(safeCandidate.m3u8)) blankHeldAdSegments(safeCandidate.m3u8);
             backup = { ...safeCandidate, signedOut: safeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
             streamInfo.ActiveFallbackBackup = safeFallback;
             startSourceDiscovery(streamInfo, brk, currentResolution, realFetch);
             debugLog("Source candidate lost its clean live playlist — returning to the retained 360p safety session");
+          } else {
+            debugLog("Retained 360p fallback playlist rejected (" + safeFallback.playerType + "): " + safeRejectionReason);
           }
         }
       }
@@ -2789,7 +2855,7 @@
         streamInfo.ActiveFallbackBackup = null;
         activeFallbackAbandoned = true;
         postToPage({ key: "StopPipBackupPlaybackWatch", value: { breakStartedAt: brk.StartedAt } });
-        debugLog("PIP backup playlist is no longer usable — skipping it for the rest of this ad break and searching Source candidates");
+        debugLog("PIP backup playlist rejected after an independent retry (" + fallbackRejectionReason + ") — skipping it for the rest of this ad break and searching Source candidates");
       } else if (!activeFallbackAbandoned) {
         textStr = stripAdSegments(textStr, false, streamInfo, brk);
         stepEarlyReload(brk, "", !codecSwapStarted);
@@ -2875,7 +2941,7 @@
   function backupOrder(streamInfo, brk, signedOut, isDoingMinimalRequests = false) {
     const lowQuality = state.PictureByPictureBackup ? ["picture-by-picture"] : [];
     const types = state.PreferLowQualityBackup ? [...state.BackupPlayerTypes, ...lowQuality] : [...state.BackupPlayerTypes];
-    if (state.AndroidBackups && state.PreferLowQualityBackup && !isDoingMinimalRequests) {
+    if (state.AndroidBackups && !isDoingMinimalRequests) {
       // Keep the Android web client as a Source-tier candidate, not another 360p fallback.
       types.push("site-android");
       if (!brk.LoggedAndroidBackupsThisBreak) {
@@ -3020,7 +3086,7 @@
   // Full-quality backups are opened once the main stream is stable, then kept alive by
   // fetching only their media playlists. No video segments are downloaded or decoded.
   var SOURCE_DISCOVERY_PLAYER_TYPES = ["site", "popout", "mobile_web", "embed"];
-  // Start the signed-in pool 25 seconds after the signed-out pool begins, so its
+  // Start the signed-in pool 1.5 seconds after the signed-out pool begins, so its
   // initial token requests don't land on top of page/player initialization.
   var SOURCE_DISCOVERY_POOL_STAGGER_MS = 1500;
   var BACKUP_STABILITY_CONFIRM_DELAY_MS = 1000;
@@ -3098,7 +3164,6 @@
     const checks = SOURCE_DISCOVERY_PLAYER_TYPES.map(async (playerType) => {
       const cacheKey = backupCacheKey(playerType, signedOut);
       const now = Date.now();
-      const previousStatus = streamInfo.SourceDiscoveryStatuses[cacheKey];
       // The best-known clean candidate remains hot at the normal 10s cadence.
       if ((streamInfo.SourceDiscoveryRetryAt[cacheKey] || 0) > now) return;
 
@@ -3368,9 +3433,23 @@
             // or Usher refusals before it should not force the stream into signed-in mode.
             if (signedOut) brk.SignedOutRefusals = 0;
             let backupHasAds = backupPlaylistHasAds(candidate.m3u8);
-            // If old ad tags remain but the first playlist already carries a live marker,
-            // confirm that state in a second snapshot before switching the player.
-            if (!backupHasAds && hasAdTags(candidate.m3u8) && getLiveMarkerAdOver(candidate.m3u8, state.BackupLiveMarkerMinLive).over) {
+            // Source-quality candidates must pass two independent clean snapshots before
+            // they can replace the current stream. The extra confirmation also catches a
+            // short clean-looking window immediately before Twitch's own ads appear.
+            if (!backupHasAds && !isLowQualityPlayerType(playerType) &&
+                !isCodecMismatch(currentResolution.Codecs, candidate.codecs) &&
+                countUsableLiveSegments(candidate.m3u8) > 0) {
+              const confirmation = await confirmStableBackupPlaylist(candidate, encodingsM3u8, playerType, currentResolution, realFetch);
+              if (!confirmation.candidate) {
+                modeAllAdLaden = false;
+                unusableCandidateSeen = true;
+                debugLog("Source candidate (" + playerType + ", " + loginLabel(signedOut) + ") failed its second-snapshot check: " + confirmation.reason + " — not switching");
+                break;
+              }
+              candidate = confirmation.candidate;
+              backupHasAds = backupPlaylistHasAds(candidate.m3u8);
+            } else if (!backupHasAds && hasAdTags(candidate.m3u8) &&
+                       getLiveMarkerAdOver(candidate.m3u8, state.BackupLiveMarkerMinLive).over) {
               const confirmed = await confirmStableLiveMarkerBackup(candidate, encodingsM3u8, playerType, currentResolution, realFetch);
               if (!confirmed) {
                 modeAllAdLaden = false;
@@ -3384,6 +3463,10 @@
             if (!backupHasAds && hasAdTags(candidate.m3u8)) blankHeldAdSegments(candidate.m3u8);
             const codecMismatch = isCodecMismatch(currentResolution.Codecs, candidate.codecs);
             const usableLiveSegments = codecMismatch ? 0 : countUsableLiveSegments(candidate.m3u8);
+            if (!backupHasAds && (codecMismatch || usableLiveSegments === 0)) {
+              debugLog("Backup candidate (" + playerType + ", " + loginLabel(signedOut) + ") rejected: " +
+                (codecMismatch ? "codec mismatch" : "no usable live segments"));
+            }
             const sessionNow = Date.now();
             if (streamInfo.BackupSessionReplacedAt[cacheKey]) {
               debugLog("New backup session (" + playerType + ", " + loginLabel(signedOut) + ") after replacement: " + (backupHasAds ? "has ads too (its own preroll)" : "clean"));
@@ -3644,6 +3727,41 @@
       return null;
     }
   }
+  function getBackupPlaylistRejectionReason(candidate, currentResolution) {
+    if (!candidate || typeof candidate.m3u8 !== "string" || !candidate.m3u8) {
+      return "playlist fetch failed or returned no media playlist";
+    }
+    if (backupPlaylistHasAds(candidate.m3u8)) {
+      return "ad markers indicate the playlist is still carrying ads";
+    }
+    if (hasAdTags(candidate.m3u8) &&
+        !getLiveMarkerAdOver(candidate.m3u8, state.BackupLiveMarkerMinLive).over) {
+      return "ad tags remain without a confirmed live-resume marker";
+    }
+    if (isCodecMismatch(currentResolution.Codecs, candidate.codecs)) {
+      return "codec mismatch";
+    }
+    if (countUsableLiveSegments(candidate.m3u8) <= 0) {
+      return "no usable live segments";
+    }
+    return null;
+  }
+
+  async function confirmStableBackupPlaylist(firstCandidate, encodingsM3u8, playerType, currentResolution, realFetch) {
+    await new Promise((resolve) => setTimeout(resolve, BACKUP_STABILITY_CONFIRM_DELAY_MS));
+    const secondCandidate = await fetchBackupPlaylist(encodingsM3u8, playerType, currentResolution, realFetch);
+    const rejectionReason = getBackupPlaylistRejectionReason(secondCandidate, currentResolution);
+    if (rejectionReason) {
+      return { candidate: null, reason: rejectionReason };
+    }
+    const firstSequence = getPlaylistMediaSequence(firstCandidate.m3u8);
+    const secondSequence = getPlaylistMediaSequence(secondCandidate.m3u8);
+    if (firstSequence !== null && secondSequence !== null && secondSequence < firstSequence) {
+      return { candidate: null, reason: "media sequence moved backwards between snapshots" };
+    }
+    return { candidate: secondCandidate, reason: null };
+  }
+
   async function confirmStableLiveMarkerBackup(firstCandidate, encodingsM3u8, playerType, currentResolution, realFetch) {
     const firstMarker = getLiveMarkerAdOver(firstCandidate.m3u8, state.BackupLiveMarkerMinLive);
     if (!firstMarker.over) return null;
@@ -4118,7 +4236,7 @@
       }
       debugLog("PIP playback watchdog failed (" + (value.reason || "video did not advance") + ") — PIP disabled for this break; Source candidates remain eligible");
     } else if (data.key === "ReloadResult") {
-      if (data.value && typeof data.value.requestId === "string") {
+      if (data.value && Number.isSafeInteger(data.value.requestId)) {
         settleReload(data.value.requestId, data.value.outcome);
       }
     } else if (data.key === "SimulateAds") {
@@ -4359,7 +4477,6 @@
       }
     }
     playerBufferState.inAdBreak = !!data.hasAds;
-    playerBufferState.allBackupsAdLaden = !!data.hasAds && data.allBackupsAdLaden === true;
     if (!data.hasAds) playerBufferState.pipBackupWatch = null;
     if (data.hasAds) {
       cancelDriftCorrection();
@@ -4451,7 +4568,7 @@
       document.location.search
     );
   }
-  var ourTwitchAdSolutionsVersion = 119;
+  var ourTwitchAdSolutionsVersion = 123;
   function main() {
     let _isNested = false;
     try {
@@ -4486,7 +4603,7 @@
       debugLog("vaft skipped — manually bypassed channel: " + _manualBypassChannel + ". No hooks or workers installed.");
       return;
     }
-    debugLog("TwitchAdSolutions VAFT 1.19 loading");
+    debugLog("TwitchAdSolutions VAFT 1.22.7 loading");
     if (typeof window.twitchAdSolutionsVersion !== "undefined" && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
       debugLog(
         "CONFLICT: vaft v" + ourTwitchAdSolutionsVersion + " skipped — another script already active (v" + window.twitchAdSolutionsVersion + "). Remove duplicate scripts."
