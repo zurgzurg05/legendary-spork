@@ -3127,7 +3127,7 @@
   function alignBackupMediaSequence(backupText, nativeText, playerType, brk) {
     const backupSequence = getPlaylistMediaSequence(backupText);
     const nativeSequence = getPlaylistMediaSequence(nativeText);
-    if (backupSequence === null || nativeSequence === null || backupSequence === nativeSequence) return backupText;
+    if (backupSequence === null || nativeSequence === null) return backupText;
 
     const backupTimeline = getPlaylistProgramDateTimeline(backupText);
     const nativeTimeline = getPlaylistProgramDateTimeline(nativeText);
