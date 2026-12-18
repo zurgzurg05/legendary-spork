@@ -8,7 +8,7 @@ Install or update with [Violentmonkey](https://violentmonkey.github.io/) using t
 
 [Install No Ads Twitch](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js)
 
-The install URL always points to the latest version published on the `main` branch. The reviewed build in this branch is **1.22.8**; it becomes the installable version only after this branch is merged into `main`.
+The install URL always points to the latest version published on the `main` branch. The reviewed build in this branch is **1.22.9**; it becomes the installable version only after this branch is merged into `main`.
 
 ## What it does
 
