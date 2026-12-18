@@ -1,19 +1,19 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
-// @namespace    TwitchAdSolutions-VAFT
-// @version      1.22.7
+// @namespace     TwitchAdSolutions-VAFT
+// @version       1.22.8
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
-// @author       zurgzurg05
-// @license      MIT
+// @author        zurgzurg05
+// @license       MIT
 // @downloadURL   https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js
 // @updateURL     https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js
-// @inject-into  page
-// @match        *://*.twitch.tv/*
-// @run-at       document-start
-// @grant        none
+// @inject-into   page
+// @match         *://*.twitch.tv/*
+// @run-at        document-start
+// @grant         none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.7
+ * VAFT maintenance build 1.22.8
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -44,6 +44,14 @@
   function createDebugLogger(isEnabled) {
     return function debugLog(...args) {
       if (!isEnabled()) return;
+      if (args.length === 1 && typeof args[0] === "function") {
+        try {
+          const message = args[0]();
+          args = Array.isArray(message) ? message : [message];
+        } catch {
+          return;
+        }
+      }
       if (typeof args[0] === "string") {
         args[0] = args[0].replace(/^\[AD DEBUG\]\s*/, "");
       }
@@ -2578,7 +2586,8 @@
               "notifyAdComplete: GQL response status " + response.status + " — spoof may be rejected/rate-limited"
             );
           }
-        }).catch(() => {
+        }).catch((error) => {
+          debugLog("Ad completion beacon request failed: " + (error && error.message || error));
         });
         newSpoofed++;
       }
@@ -2595,7 +2604,7 @@
   }
 
   // src/worker/m3u8.ts
-  // Duplicated in the worker runtime because it is serialized into an isolated scope.
+  // The worker applies the shared bypass set serialized through __vaftShared.
   function isManuallyBypassedChannelName(channelName) {
     return typeof channelName === "string" &&
       __vaftShared.manuallyBypassedChannels.includes(channelName.toLowerCase());
@@ -3348,7 +3357,7 @@
         if (!previous || previous.clean !== clean || previous.hasAds !== hasAds || previous.cleanStreak !== cleanStreak) {
           const quality = String(currentResolution.Resolution || "").split("x")[1] || "?";
           const fps = currentResolution.FrameRate ? "@" + currentResolution.FrameRate + "fps" : "";
-          debugLog(
+          debugLog(() =>
             "Source discovery session (" + playerType + ", " + loginLabel(signedOut) + ") " +
             (clean ? "clean and stable" : candidateClean ? "clean candidate; awaiting second confirmation" : hasAds ? "still has its own ad" : "has no usable live segments") +
             " — " + liveSegments + " live segments, target " + quality + "p" + fps
@@ -4672,7 +4681,7 @@
       document.location.search
     );
   }
-  var ourTwitchAdSolutionsVersion = 123;
+  var ourTwitchAdSolutionsVersion = 124;
   function main() {
     let _isNested = false;
     try {
@@ -4706,7 +4715,7 @@
     if (_manualBypassChannel) {
       debugLog("VAFT hooks will remain installed but pass through manually bypassed channel: " + _manualBypassChannel);
     }
-    debugLog("TwitchAdSolutions VAFT 1.22.7 loading");
+    debugLog("TwitchAdSolutions VAFT 1.22.8 loading");
     if (typeof window.twitchAdSolutionsVersion !== "undefined" && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
       debugLog(
         "CONFLICT: vaft v" + ourTwitchAdSolutionsVersion + " skipped — another script already active (v" + window.twitchAdSolutionsVersion + "). Remove duplicate scripts."
