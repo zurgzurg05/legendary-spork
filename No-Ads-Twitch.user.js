@@ -2732,7 +2732,8 @@
           : null;
         const fallbackHasAds = fallbackCandidate && backupPlaylistHasAds(fallbackCandidate.m3u8);
         const fallbackMarkerOver = fallbackCandidate && getLiveMarkerAdOver(fallbackCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
-        const fallbackValid = fallbackCandidate && !fallbackHasAds &&
+        const fallbackValid = !brk.UnusableBackupPlayerTypes.has(activeFallback.playerType) &&
+          fallbackCandidate && !fallbackHasAds &&
           (!hasAdTags(fallbackCandidate.m3u8) || fallbackMarkerOver) &&
           !isCodecMismatch(currentResolution.Codecs, fallbackCandidate.codecs) &&
           countUsableLiveSegments(fallbackCandidate.m3u8) > 0;
@@ -2751,7 +2752,8 @@
           const safeCandidate = safeEncodings ? await fetchBackupPlaylist(safeEncodings, safeFallback.playerType, currentResolution, realFetch) : null;
           const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
           const safeMarkerOver = safeCandidate && getLiveMarkerAdOver(safeCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
-          if (safeCandidate && !safeHasAds &&
+          if (!brk.UnusableBackupPlayerTypes.has(safeFallback.playerType) &&
+              safeCandidate && !safeHasAds &&
               (!hasAdTags(safeCandidate.m3u8) || safeMarkerOver) &&
               !isCodecMismatch(currentResolution.Codecs, safeCandidate.codecs) &&
               countUsableLiveSegments(safeCandidate.m3u8) > 0) {
