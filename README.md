@@ -1,45 +1,45 @@
 # No Ads Twitch — Development
 
-> **Experimental personal project. Not a stable release and not recommended for general use.**
+> **Personal experimental project. Not a stable release.** This fork is not affiliated with Twitch and cannot guarantee uninterrupted ad-free playback.
 
-This branch holds the working project: userscript source, regression tests, fixtures, build notes and audit reports. It is not the automatic-update channel.
+This branch is the source-of-truth for development. The installable Violentmonkey update channel is `main`.
 
 ## Current baseline
 
-- Baseline release: VAFT 1.19.
-- Installable channel: `main`.
-- Development channel: `dev`.
-- Development userscript filename: `No-Ads-Twitch-VERSION.user.js`.
-- Regression suite: dependency-free Node.js tests from the separate 1.14.1 test kit, updated across later releases.
+- Development baseline: **VAFT 1.22.9**.
+- Canonical development source: `src/No-Ads-Twitch.user.js`.
+- Versioned build: `No-Ads-Twitch-1.22.9.user.js`.
+- Static checks: dependency-free Node.js scripts; no npm dependencies are required.
+- Install/update channel: `main`.
 
 ## Local validation
 
-Requires Node.js. From the repository root:
+Requires Node.js 22 or newer. From the repository root:
 
 ```sh
 npm test
-node --check No-Ads-Twitch-1.19.user.js
+node --check src/No-Ads-Twitch.user.js
 ```
 
-Tests use mocked browser/Twitch APIs. They cannot establish real playback or guarantee behavior against live Twitch ad delivery.
+The tests check userscript syntax, metadata, source/version consistency, and the release contracts. They are static checks, not a Twitch browser simulation; passing them does not prove live playback compatibility.
 
-## Development workflow
+## Development and release workflow
 
-1. Make changes on `dev`.
-2. Add or update regression tests for every bug fix.
-3. Run the full suite and syntax checks.
-4. Test the ZIP in a real browser.
-5. Only promote a tested build to `main`.
-6. Mark GitHub releases as pre-releases while the project remains experimental.
+1. Make changes to `src/No-Ads-Twitch.user.js`.
+2. Add regression checks for behavior changes and update the versioned build.
+3. Run `npm test` and the syntax check.
+4. Test the exact userscript in a real browser with Violentmonkey.
+5. Only then run **Promote tested No Ads Twitch release** from Actions on `main`.
+6. The promotion workflow validates the version, builds or uses the ZIP, updates the installable script and README, and creates or updates a GitHub pre-release.
 
-Do not promote unfinished changes to `main`: Violentmonkey checks the installable userscript there for updates.
+The `main` branch is the automatic-update channel. Do not push untested development code directly to it.
 
 ## Privacy and security
 
-- Do not commit Twitch cookies, OAuth tokens, request URLs containing tokens, browser profiles, or personal logs.
-- Avoid third-party proxies.
-- Keep test fixtures sanitized and free of session identifiers.
+- Do not commit Twitch cookies, OAuth tokens, signed URLs, device IDs, session identifiers, browser profiles, or personal logs.
+- Do not add third-party proxies or request permissions the userscript does not need.
+- Keep test fixtures sanitized.
 
 ## Legal
 
-See `LICENSE.txt`. This is an independent project and is not affiliated with Twitch.
+See [LICENSE](LICENSE). This is an independent project and is not affiliated with Twitch.
