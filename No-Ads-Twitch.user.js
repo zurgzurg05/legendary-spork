@@ -2819,18 +2819,15 @@
           if (streamInfo.Break !== brk || streamInfo.ActiveFallbackBackup !== activeFallback) {
             return stripAdSegments(textStr, false, streamInfo, brk);
           }
-          const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
-          const safeMarkerOver = safeCandidate && getLiveMarkerAdOver(safeCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
-          if (!brk.UnusableBackupPlayerTypes.has(safeFallback.playerType) &&
-              safeCandidate && !safeHasAds &&
-              (!hasAdTags(safeCandidate.m3u8) || safeMarkerOver) &&
-              !isCodecMismatch(currentResolution.Codecs, safeCandidate.codecs) &&
-              countUsableLiveSegments(safeCandidate.m3u8) > 0) {
+          const safeRejectionReason = getBackupPlaylistRejectionReason(safeCandidate, currentResolution);
+          if (!safeRejectionReason) {
             if (hasAdTags(safeCandidate.m3u8)) blankHeldAdSegments(safeCandidate.m3u8);
             backup = { ...safeCandidate, signedOut: safeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
             streamInfo.ActiveFallbackBackup = safeFallback;
             startSourceDiscovery(streamInfo, brk, currentResolution, realFetch);
             debugLog("Source candidate lost its clean live playlist — returning to the retained 360p safety session");
+          } else {
+            debugLog("Retained 360p fallback playlist rejected (" + safeFallback.playerType + "): " + safeRejectionReason);
           }
         }
       }
