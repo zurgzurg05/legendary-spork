@@ -1,0 +1,9 @@
+{
+  "name": "no-ads-twitch",
+  "version": "1.22.8",
+  "private": true,
+  "description": "Development validation scripts for the No Ads Twitch userscript",
+  "scripts": {
+    "test": "node test-development.cjs"
+  }
+}
