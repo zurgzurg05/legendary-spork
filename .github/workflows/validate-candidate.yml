@@ -6,6 +6,7 @@ name: Validate and package No Ads Twitch candidate
 on:
   push:
     branches:
+      - main
       - work/remaining-audit-fixes
     paths:
       - "No-Ads-Twitch.user.js"
