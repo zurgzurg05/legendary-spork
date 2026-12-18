@@ -42,7 +42,8 @@ const requiredContracts = [
   ["bypassed page keeps hooks installed", /VAFT hooks will remain installed but pass through manually bypassed channel/],
   ["signed-in warm pool has an independent setting", /WarmSignedInBackupPool/],
   ["PS4 has a bounded cold-start priority", /PS4_COLD_START_WINDOW_MS/],
-  ["backup alignment uses program-date-time", /function alignBackupMediaSequence\([\s\S]*?PROGRAM-DATE-TIME/]
+  ["backup alignment uses program-date-time", /function alignBackupMediaSequence\([\s\S]*?PROGRAM-DATE-TIME/],
+  ["warm Source discovery pauses while the page is hidden", /async function pollSourceDiscoverySessions\(streamInfo\) \{\s*if \(state\.PageHidden \|\|/]
 ];
 for (const [description, pattern] of requiredContracts) {
   assert.match(source, pattern, description);
