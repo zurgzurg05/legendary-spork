@@ -5,8 +5,6 @@
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author        zurgzurg05
 // @license       MIT
-// @downloadURL   https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js
-// @updateURL     https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js
 // @inject-into   page
 // @match         *://*.twitch.tv/*
 // @run-at        document-start
