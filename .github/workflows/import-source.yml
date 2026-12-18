@@ -6,20 +6,19 @@ on:
     paths:
       - 'source-archives/VAFT-source.zip'
 
-permissions:
-  contents: write
-
 jobs:
   import-source:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: dev
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.x'
-      - name: Safely extract and rename source archive
+      - name: Safely extract and import source archive
         run: |
           python - <<'PY'
           from pathlib import Path, PurePosixPath
@@ -41,46 +40,50 @@ jobs:
                       raise SystemExit(f"Archive path escapes repository: {info.filename}")
               z.extractall(root)
 
-          scripts = sorted(Path(".").glob("TwitchAdSolutions-VAFT-*.user.js"))
-          if not scripts:
-              scripts = sorted(Path(".").glob("No-Ads-Twitch-*.user.js"))
+          scripts = sorted(
+              list(Path(".").glob("TwitchAdSolutions-VAFT-*.user.js")) +
+              list(Path(".").glob("No-Ads-Twitch-*.user.js")),
+              key=lambda p: tuple(int(x) for x in re.search(r"(\d+(?:\.\d+)*)", p.name).group(1).split(".")),
+          )
           if not scripts:
               raise SystemExit("Archive did not contain a recognized userscript")
           source = scripts[-1]
           text = source.read_text(encoding="utf-8")
-          match = re.search(r"^// @version\s+([0-9.]+)\s*$", text, re.M)
+          match = re.search(r"^// @version\s+([0-9]+(?:\.[0-9]+)*)\s*$", text, re.M)
           if not match:
-              raise SystemExit("Could not read userscript @version")
+              raise SystemExit("Could not read a valid userscript @version")
           version = match.group(1)
 
           text, count = re.subn(
               r"^// @name\s+.*$",
-              "// @name         No Ads Twitch (Experimental)",
+              "// @name          No Ads Twitch (Experimental)",
               text,
               count=1,
               flags=re.M,
           )
           if count != 1:
               raise SystemExit("Could not find userscript @name metadata")
+
           renamed = Path(f"No-Ads-Twitch-{version}.user.js")
           renamed.write_text(text, encoding="utf-8")
+          src_dir = Path("src")
+          src_dir.mkdir(exist_ok=True)
+          (src_dir / "No-Ads-Twitch.user.js").write_text(text, encoding="utf-8")
           if source != renamed:
               source.unlink()
 
           Path("archives").mkdir(exist_ok=True)
           shutil.copy2(archive, Path("archives") / f"No-Ads-Twitch-{version}.zip")
           archive.unlink()
-          print(f"Imported No Ads Twitch {version}")
+          print(f"Imported No Ads Twitch {version} into both source and versioned release files")
           PY
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Run full regression suite before committing
+      - name: Run full static regression suite before committing
         run: npm test
-      - name: Check userscript syntax
-        run: |
-          SCRIPT="No-Ads-Twitch-$(grep -m1 '^// @version' No-Ads-Twitch-*.user.js | awk '{print $3}').user.js"
-          node --check "$SCRIPT"
+      - name: Check source userscript syntax
+        run: node --check src/No-Ads-Twitch.user.js
       - name: Commit imported source
         run: |
           git config user.name "github-actions[bot]"
