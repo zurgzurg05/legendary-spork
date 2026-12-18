@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace     TwitchAdSolutions-VAFT
-// @version       1.22.9
+// @version       1.22.10
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author        zurgzurg05
 // @license       MIT
@@ -13,7 +13,7 @@
 // @grant         none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.9
+ * VAFT maintenance build 1.22.10
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -935,9 +935,21 @@
       if (adBlockDiv == null) {
         adBlockDiv = document.createElement("div");
         adBlockDiv.className = "tas-adblock-overlay";
-        adBlockDiv.innerHTML = '<div class="player-adblock-notice" style="color: white; background-color: rgba(0, 0, 0, 0.8); position: absolute; top: 0px; left: 0px; padding: 5px;"><p></p></div>';
+        const notice = document.createElement("div");
+        notice.className = "player-adblock-notice";
+        Object.assign(notice.style, {
+          color: "white",
+          backgroundColor: "rgba(0, 0, 0, 0.8)",
+          position: "absolute",
+          top: "0px",
+          left: "0px",
+          padding: "5px"
+        });
+        const paragraph = document.createElement("p");
+        notice.appendChild(paragraph);
+        adBlockDiv.appendChild(notice);
         adBlockDiv.style.display = "none";
-        adBlockDiv.P = adBlockDiv.querySelector("p");
+        adBlockDiv.P = paragraph;
         playerRootDiv.appendChild(adBlockDiv);
       }
       if (adBlockDiv.P) {
@@ -2663,10 +2675,19 @@
     }
     const brk = streamInfo.Break;
     if (brk) {
+      if (brk.ActiveBackupPlayerType && streamInfo.LastServedPlaylist) {
+        textStr = alignPlaylistMediaSequence(textStr, streamInfo.LastServedPlaylist, "native-return", brk);
+        // Update the reference on each clean poll so a sliding native window remains continuous
+        // while the ad-break end is being confirmed.
+        streamInfo.LastServedPlaylist = textStr;
+      }
       handleAdFreePoll(streamInfo, brk, textStr);
-    } else if (textStr.indexOf("#EXTINF") !== -1) {
-      streamInfo.LastCleanNativeM3U8 = textStr;
-      streamInfo.LastCleanNativePlaylistAt = Date.now();
+    } else {
+      streamInfo.LastServedPlaylist = null;
+      if (textStr.indexOf("#EXTINF") !== -1) {
+        streamInfo.LastCleanNativeM3U8 = textStr;
+        streamInfo.LastCleanNativePlaylistAt = Date.now();
+      }
     }
     postBanner(streamInfo);
     return textStr;
@@ -2679,6 +2700,7 @@
       brk.IsMidroll = isMidroll;
     } else {
       brk = streamInfo.Break = createAdBreak(textStr);
+      streamInfo.LastServedPlaylist = null;
       brk.IsMidroll = isMidroll;
       debugLog(
         "Ad detected — type: " + (isMidroll ? "midroll" : "preroll") + ", channel: " + streamInfo.ChannelName + ", pod: " + brk.PodLength + " ad(s) (~" + brk.PodLength * 30 + "s expected), signifiers: " + getMatchedAdSignifiers(textStr).join(", ")
@@ -2825,7 +2847,7 @@
         const fallbackValid = !brk.UnusableBackupPlayerTypes.has(activeFallback.playerType) &&
           !fallbackRejectionReason;
         if (!fallbackValid && activeFallback.playerType !== "picture-by-picture") {
-          debugLog("Active backup playlist rejected (" + activeFallback.playerType + "): " + fallbackRejectionReason);
+          debugLog(() => "Active backup playlist rejected (" + activeFallback.playerType + "): " + fallbackRejectionReason);
         }
         if (fallbackValid) {
           if (hasAdTags(fallbackCandidate.m3u8)) blankHeldAdSegments(fallbackCandidate.m3u8);
@@ -2857,10 +2879,11 @@
       }
 
       if (backup) {
-        backup.m3u8 = alignBackupMediaSequence(backup.m3u8, textStr, backup.playerType, brk);
+        backup.m3u8 = alignPlaylistMediaSequence(backup.m3u8, textStr, backup.playerType, brk);
         textStr = backup.m3u8;
         commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
         textStr = stripAdSegments(textStr, isCodecMismatch(currentResolution.Codecs, backup.codecs), streamInfo, brk);
+        streamInfo.LastServedPlaylist = textStr;
         stepEarlyReload(brk, "", !codecSwapStarted);
         postBanner(streamInfo);
         return textStr;
@@ -2897,7 +2920,7 @@
         endBackupSearch(streamInfo, backupSearch);
       }
     } else {
-      debugLog("Backup search still running after " + BACKUP_SEARCH_MAX_WAIT_MS + "ms — skipping this duplicate poll instead of starting a competing search");
+      debugLog(() => "Backup search still running after " + BACKUP_SEARCH_MAX_WAIT_MS + "ms — skipping this duplicate poll instead of starting a competing search");
     }
     if (streamInfo.Break !== brk) {
       if (backup) {
@@ -2908,7 +2931,7 @@
       return textStr;
     }
     if (backup) {
-      backup.m3u8 = alignBackupMediaSequence(backup.m3u8, textStr, backup.playerType, brk);
+      backup.m3u8 = alignPlaylistMediaSequence(backup.m3u8, textStr, backup.playerType, brk);
       textStr = backup.m3u8;
       commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
       if (isLowQualityPlayerType(backup.playerType)) {
@@ -2920,6 +2943,7 @@
     }
     const stripAll = backup ? isCodecMismatch(currentResolution.Codecs, backup.codecs) : isEnhanced && !!streamInfo.ModifiedM3U8;
     textStr = stripAdSegments(textStr, stripAll, streamInfo, brk);
+    if (backup) streamInfo.LastServedPlaylist = textStr;
     stepEarlyReload(brk, "", !codecSwapStarted);
     postBanner(streamInfo);
     return textStr;
@@ -2945,7 +2969,6 @@
     return true;
   }
   var PS4_MAX_CONSECUTIVE_FAILURES = 3;
-  var PS4_COLD_START_WINDOW_MS = 90 * 1e3;
   function notePs4Outcome(playerType, gotPlaylist) {
     if (playerType !== "site-ps4") return;
     if (gotPlaylist) {
@@ -2976,15 +2999,9 @@
         debugLog("Android Source backup enabled — probing site-android after the standard Source candidates");
       }
     }
-    const isColdStart = Number.isFinite(streamInfo.CreatedAt) &&
-      Date.now() - streamInfo.CreatedAt < PS4_COLD_START_WINDOW_MS;
     if (state.Ps4Backup) {
-      if (!brk.IsMidroll || isColdStart) {
+      if (!brk.IsMidroll) {
         types.unshift("site-ps4");
-        if (brk.IsMidroll && isColdStart && !brk.LoggedPs4ColdStartPriority) {
-          brk.LoggedPs4ColdStartPriority = true;
-          debugLog("site-ps4 kept first during the first 90s of this player session, despite a MIDROLL label");
-        }
       } else {
         const embedIndex = types.indexOf("embed");
         types.splice(embedIndex >= 0 ? embedIndex + 1 : state.BackupPlayerTypes.length, 0, "site-ps4");
@@ -3029,7 +3046,7 @@
     }
     // This is a preroll-specific candidate; keep it first after all other priority
     // reordering so a previously pinned web type cannot silently demote it.
-    if (state.Ps4Backup && (!brk.IsMidroll || isColdStart)) moveToFront("site-ps4");
+    if (state.Ps4Backup && !brk.IsMidroll) moveToFront("site-ps4");
     return types;
   }
 
@@ -3130,26 +3147,26 @@
     return segments;
   }
 
-  function alignBackupMediaSequence(backupText, nativeText, playerType, brk) {
-    const backupSequence = getPlaylistMediaSequence(backupText);
-    const nativeSequence = getPlaylistMediaSequence(nativeText);
-    if (backupSequence === null || nativeSequence === null) return backupText;
+  function alignPlaylistMediaSequence(targetText, referenceText, playerType, brk) {
+    const targetSequence = getPlaylistMediaSequence(targetText);
+    const referenceSequence = getPlaylistMediaSequence(referenceText);
+    if (targetSequence === null || referenceSequence === null) return targetText;
 
-    const backupTimeline = getPlaylistProgramDateTimeline(backupText);
-    const nativeTimeline = getPlaylistProgramDateTimeline(nativeText);
+    const targetTimeline = getPlaylistProgramDateTimeline(targetText);
+    const referenceTimeline = getPlaylistProgramDateTimeline(referenceText);
     let best = null;
-    for (const nativeSegment of nativeTimeline) {
-      for (const backupSegment of backupTimeline) {
-        const delta = Math.abs(nativeSegment.timestamp - backupSegment.timestamp);
+    for (const referenceSegment of referenceTimeline) {
+      for (const targetSegment of targetTimeline) {
+        const delta = Math.abs(referenceSegment.timestamp - targetSegment.timestamp);
         if (delta <= 500 && (!best || delta < best.delta ||
-            delta === best.delta && nativeSegment.timestamp > best.timestamp)) {
-          best = { nativeSegment, backupSegment, delta, timestamp: nativeSegment.timestamp };
+            delta === best.delta && referenceSegment.timestamp > best.timestamp)) {
+          best = { referenceSegment, targetSegment, delta, timestamp: referenceSegment.timestamp };
         }
       }
     }
 
     const diagnosticKey = playerType + "|" +
-      (!nativeTimeline.length || !backupTimeline.length ? "missing-program-date-time" : best ? "aligned" : "no-overlap");
+      (!referenceTimeline.length || !targetTimeline.length ? "missing-program-date-time" : best ? "aligned" : "no-overlap");
     if (!best) {
       if (brk && brk.LastSequenceAlignmentDiagnostic !== diagnosticKey) {
         brk.LastSequenceAlignmentDiagnostic = diagnosticKey;
@@ -3158,29 +3175,29 @@
             ? " — one or both playlists lack PROGRAM-DATE-TIME"
             : " — no matching program-time segment was found"));
       }
-      return backupText;
+      return targetText;
     }
 
-    const alignedSequence = best.nativeSegment.sequence - best.backupSegment.index;
+    // Keep the target segment's sequence number equal to the matching reference segment.
+    const alignedSequence = best.referenceSegment.sequence - best.targetSegment.index;
     if (!Number.isSafeInteger(alignedSequence) || alignedSequence < 0) {
       if (brk && brk.LastSequenceAlignmentDiagnostic !== playerType + "|invalid-offset") {
         brk.LastSequenceAlignmentDiagnostic = playerType + "|invalid-offset";
         debugLog("Media sequence alignment skipped for " + playerType + " — calculated offset was invalid");
       }
-      return backupText;
+      return targetText;
     }
-    if (alignedSequence === backupSequence) return backupText;
+    if (alignedSequence === targetSequence) return targetText;
     if (brk && brk.LastSequenceAlignmentDiagnostic !== diagnosticKey) {
       brk.LastSequenceAlignmentDiagnostic = diagnosticKey;
-      debugLog("Aligned " + playerType + " media sequence " + backupSequence + " → " +
+      debugLog("Aligned " + playerType + " media sequence " + targetSequence + " → " +
         alignedSequence + " using matching PROGRAM-DATE-TIME (Δ" + best.delta + "ms)");
     }
-    return backupText.replace(
+    return targetText.replace(
       /^#EXT-X-MEDIA-SEQUENCE:\d+\s*$/m,
       "#EXT-X-MEDIA-SEQUENCE:" + alignedSequence
     );
   }
-
   var BACKUP_SEARCH_MAX_WAIT_MS = 3e3;
   var BACKUP_SEARCH_STALE_MS = 3e4;
   var BACKUP_SESSION_MAX_AD_AGE_MS = 6e4;
@@ -4741,7 +4758,7 @@
     if (_manualBypassChannel) {
       debugLog("VAFT hooks will remain installed but pass through manually bypassed channel: " + _manualBypassChannel);
     }
-    debugLog("TwitchAdSolutions VAFT 1.22.9 loading");
+    debugLog("TwitchAdSolutions VAFT 1.22.10 loading");
     if (typeof window.twitchAdSolutionsVersion !== "undefined" && window.twitchAdSolutionsVersion >= ourTwitchAdSolutionsVersion) {
       debugLog(
         "CONFLICT: vaft v" + ourTwitchAdSolutionsVersion + " skipped — another script already active (v" + window.twitchAdSolutionsVersion + "). Remove duplicate scripts."
