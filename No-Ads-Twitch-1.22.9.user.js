@@ -4645,6 +4645,7 @@
       }
       const response = await pageRealFetch.call(window, parsedUrl.href, {
         ...options,
+        credentials: "omit",
         redirect: "error",
         signal: controller.signal
       });
