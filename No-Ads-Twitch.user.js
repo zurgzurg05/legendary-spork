@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.5
+ * VAFT maintenance build 1.22.6
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -1100,7 +1100,7 @@
       video: null,
       suspendedAt: 0
     };
-    debugLog("PIP selected — verifying actual video playback before treating the 360p fallback as working");
+    debugLog("PIP selected — verifying playback on Twitch's active player before treating the 360p fallback as working");
   }
 
   function stopPipBackupPlaybackWatch(value) {
@@ -2786,9 +2786,9 @@
           const safeKey = backupCacheKey(safeFallback.playerType, safeFallback.signedOut);
           const safeEncodings = streamInfo.BackupEncodingsM3U8Cache[safeKey];
           const safeCandidate = safeEncodings ? await fetchBackupPlaylist(safeEncodings, safeFallback.playerType, currentResolution, realFetch) : null;
-        if (streamInfo.Break !== brk) {
-          return stripAdSegments(textStr, false, streamInfo, brk);
-        }
+          if (streamInfo.Break !== brk) {
+            return stripAdSegments(textStr, false, streamInfo, brk);
+          }
           const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
           const safeMarkerOver = safeCandidate && getLiveMarkerAdOver(safeCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
           if (!brk.UnusableBackupPlayerTypes.has(safeFallback.playerType) &&
