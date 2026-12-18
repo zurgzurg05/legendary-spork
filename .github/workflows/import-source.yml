@@ -54,7 +54,7 @@ jobs:
               raise SystemExit("Could not read a valid userscript @version")
           version = match.group(1)
 
-          metadata_pattern = re.compile(r"^// @([A-Za-z][A-Za-z0-9-]*)\\s+(.*)$", re.M)
+          metadata_pattern = re.compile(r"^// @([A-Za-z][A-Za-z0-9-]*)\s+(.*)$", re.M)
           lines = text.splitlines()
           for i, line in enumerate(lines):
               meta = metadata_pattern.match(line)
@@ -79,7 +79,7 @@ jobs:
           set_meta("name", "No Ads Twitch (Experimental)")
           set_meta("downloadURL", install_url)
           set_meta("updateURL", install_url)
-          text = "\\n".join(lines) + "\\n"
+          text = "\n".join(lines) + "\n"
 
           renamed = Path(f"No-Ads-Twitch-{version}.user.js")
           renamed.write_text(text, encoding="utf-8")
