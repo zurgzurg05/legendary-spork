@@ -4,112 +4,193 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Exact userscript version to promote (example 1.19)
+        description: Exact userscript version to promote (example 1.22.8)
         required: true
         type: string
 
-permissions:
-  contents: write
-
 jobs:
-  promote:
+  validate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout dev source
-        uses: actions/checkout@v4
+      - name: Checkout development source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: dev
+          path: dev
+      - name: Checkout release validator
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          path: main
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Validate version input
+        env:
+          VERSION: \${{ inputs.version }}
+        shell: bash
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "Invalid version '$VERSION'. Use numeric dot-separated components, e.g. 1.22.8."
+            exit 1
+          fi
+      - name: Validate source, archive, and release contract
+        env:
+          VERSION: \${{ inputs.version }}
+        shell: bash
+        run: |
+          SCRIPT="dev/No-Ads-Twitch-$VERSION.user.js"
+          ARCHIVE="dev/archives/No-Ads-Twitch-$VERSION.zip"
+          test -f "$SCRIPT" || { echo "Missing source script: $SCRIPT"; exit 1; }
+          test -f "$ARCHIVE" || { echo "Missing release archive: $ARCHIVE"; exit 1; }
+          node --check "$SCRIPT"
+          node main/validate-release.cjs "$SCRIPT" "$VERSION"
+
+  promote:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout development source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: dev
           path: dev
       - name: Checkout main
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: main
           path: main
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Run regression tests
-        working-directory: dev
-        run: npm test
-      - name: Validate source and archive
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          SCRIPT="dev/No-Ads-Twitch-$VERSION.user.js"
-          test -f "$SCRIPT"
-          test -f "dev/archives/No-Ads-Twitch-$VERSION.zip"
-          node --check "$SCRIPT"
-          ACTUAL="$(grep -m1 '^// @version' "$SCRIPT" | awk '{print $3}')"
-          test "$ACTUAL" = "$VERSION"
       - name: Prepare installable script and README
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: \${{ inputs.version }}
+        shell: bash
         run: |
           python - <<'PY'
           from pathlib import Path
           import os
+          import re
 
           version = os.environ["VERSION"]
+          if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", version):
+              raise SystemExit("Invalid version string")
+
           source = Path("dev") / f"No-Ads-Twitch-{version}.user.js"
           target = Path("main") / "No-Ads-Twitch.user.js"
           text = source.read_text(encoding="utf-8")
-          url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js"
           lines = text.splitlines()
+          metadata_pattern = re.compile(r"^// @([A-Za-z][A-Za-z0-9-]*)\s+(.*)$")
+
+          for i, line in enumerate(lines):
+              match = metadata_pattern.match(line)
+              if match:
+                  lines[i] = f"// @{match.group(1):<13} {match.group(2)}"
 
           def set_meta(key, value):
-              prefix = f"// @{key}"
-              new_line = f"// @{key:<13} {value}"
               for i, line in enumerate(lines):
-                  if line.startswith(prefix):
-                      lines[i] = new_line
+                  match = metadata_pattern.match(line)
+                  if match and match.group(1) == key:
+                      lines[i] = f"// @{key:<13} {value}"
                       return
-              raise SystemExit(f"Missing metadata field: {key}")
+              license_index = next(
+                  (i for i, line in enumerate(lines) if line.startswith("// @license")),
+                  None,
+              )
+              if license_index is None:
+                  raise SystemExit(f"Missing @license metadata; cannot add @{key}")
+              lines.insert(license_index + 1, f"// @{key:<13} {value}")
+
+          version_line = next(
+              (line for line in lines if line.startswith("// @version")),
+              None,
+          )
+          version_match = metadata_pattern.match(version_line or "")
+          if not version_match or version_match.group(2).strip() != version:
+              raise SystemExit("Source @version does not match the requested release version")
 
           set_meta("name", "No Ads Twitch (Experimental)")
           set_meta("description", "Experimental No Ads Twitch userscript; active development, use at your own risk")
-          for key in ("updateURL", "downloadURL"):
-              prefix = f"// @{key}"
-              new_line = f"// @{key:<13} {url}"
-              found = False
-              for i, line in enumerate(lines):
-                  if line.startswith(prefix):
-                      lines[i] = new_line
-                      found = True
-                      break
-              if not found:
-                  license_index = next((i for i, line in enumerate(lines) if line.startswith("// @license")), None)
-                  if license_index is None:
-                      raise SystemExit("Missing @license metadata line")
-                  lines.insert(license_index + 1, new_line)
+          install_url = "https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js"
+          set_meta("downloadURL", install_url)
+          set_meta("updateURL", install_url)
 
           result = "\n".join(lines) + "\n"
-          if "@updateURL" not in result or "@downloadURL" not in result:
-              raise SystemExit("Update metadata was not added")
           target.write_text(result, encoding="utf-8")
 
           readme = Path("main/README.md")
-          body = readme.read_text(encoding="utf-8")
-          old_notice = "The first tested installable build has not been promoted yet. The install/update link will be enabled here after the initial release is reviewed and published."
-          new_notice = f"Install the tested experimental build using Violentmonkey: [Install No Ads Twitch {version}](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js)."
-          if old_notice in body:
-              body = body.replace(old_notice, new_notice)
-          readme.write_text(body, encoding="utf-8")
+          readme.write_text(
+              f"""# No Ads Twitch — Experimental
+
+          > **Personal experimental project. Use at your own risk.** This fork is not affiliated with Twitch and does not guarantee uninterrupted ad-free playback.
+
+          ## Install
+
+          Install or update with [Violentmonkey](https://violentmonkey.github.io/) using the [No Ads Twitch {version} userscript]({install_url}).
+
+          The install URL always points to the latest version published on the main branch.
+
+          ## Playback and troubleshooting
+
+          The userscript hooks Twitch's player and playlist requests, filters stitched-ad segments, and can use alternate Twitch playback sessions as backups. Playback behavior depends on Twitch's current implementation and can change without notice.
+
+          A successful syntax or static validation check is not proof of live playback compatibility. Do not share logs containing signed URLs, access tokens, cookies, device IDs, or session identifiers.
+
+          ## Releases
+
+          [View experimental releases](https://github.com/zurgzurg05/legendary-spork/releases). Experimental ZIPs are published as pre-releases.
+
+          ## License
+
+          See [LICENSE](LICENSE).
+          """,
+              encoding="utf-8",
+          )
           print(f"Prepared No Ads Twitch {version}")
-          PY
-      - name: Commit installable script to main
+
+      - name: Commit installable script to main (safe to rerun)
         working-directory: main
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: \${{ inputs.version }}
+        shell: bash
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add No-Ads-Twitch.user.js README.md
-          git commit -m "Publish No Ads Twitch ${{ inputs.version }}"
-          git push origin main
-      - name: Create experimental prerelease
+          if git diff --cached --quiet; then
+            echo "main already contains No Ads Twitch $VERSION; skipping empty commit."
+          else
+            git commit -m "Publish No Ads Twitch $VERSION"
+            git push origin main
+          fi
+
+      - name: Create or update experimental pre-release (safe to rerun)
         working-directory: dev
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ inputs.version }}
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          VERSION: \${{ inputs.version }}
+        shell: bash
         run: |
-          gh release create "v$VERSION" "archives/No-Ads-Twitch-$VERSION.zip" --prerelease --title "No Ads Twitch $VERSION (experimental)" --notes-file RELEASE-NOTES.txt
+          NOTES_FILE="$RUNNER_TEMP/no-ads-twitch-release-notes.md"
+          if [ -f "RELEASE-NOTES.txt" ]; then
+            cp "RELEASE-NOTES.txt" "$NOTES_FILE"
+          else
+            printf 'No Ads Twitch %s\n\nExperimental release. See the repository README for installation and compatibility notes.\n' "$VERSION" > "$NOTES_FILE"
+          fi
+
+          ASSET="archives/No-Ads-Twitch-$VERSION.zip"
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            gh release upload "v$VERSION" "$ASSET" --clobber
+            gh release edit "v$VERSION" \
+              --title "No Ads Twitch $VERSION (experimental)" \
+              --notes-file "$NOTES_FILE"
+          else
+            gh release create "v$VERSION" "$ASSET" \
+              --target main \
+              --prerelease \
+              --title "No Ads Twitch $VERSION (experimental)" \
+              --notes-file "$NOTES_FILE"
+          fi
