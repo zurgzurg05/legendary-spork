@@ -36,7 +36,7 @@ After testing a version in Violentmonkey:
 
 1. Open **Actions**.
 2. Select **Promote tested No Ads Twitch release**.
-3. Run it on `main` and enter the exact numeric dotted version, such as `1.22.8`.
+3. Run it on `main` and enter the exact numeric dotted version, such as `1.22.9`.
 4. The workflow validates the versioned file and static release contracts before it has write permission.
 5. The promotion job updates the installable userscript and README, then creates or updates the corresponding experimental pre-release.
 
