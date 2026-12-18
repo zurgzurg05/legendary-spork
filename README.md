@@ -4,13 +4,13 @@
 
 ## Candidate status
 
-The development candidate on **work/remaining-audit-fixes** is **1.22.10**. Its userscript metadata intentionally omits @downloadURL and @updateURL so a manual test install cannot silently switch back to the stable main-branch build. The **main** branch and its automatic-update URL are left unchanged until the maintainer explicitly approves publication.
+**No Ads Twitch 1.22.10** is now the published main-branch version. The userscript's `@downloadURL` and `@updateURL` both point to the stable main-branch script, so Violentmonkey can install and update it normally.
 
 ## Install
 
 Install or update with [Violentmonkey](https://violentmonkey.github.io/) using the current published [No Ads Twitch userscript](https://raw.githubusercontent.com/zurgzurg05/legendary-spork/main/No-Ads-Twitch.user.js).
 
-A candidate ZIP produced by the validation workflow is a manual test artifact with automatic updates disabled, not a published release. Do not treat static checks as proof of successful Twitch playback.
+The validation workflow runs syntax and static regression checks and produces a temporary ZIP artifact. It does not create a GitHub release. Static checks are not proof of successful Twitch playback.
 
 ## What it does
 
@@ -31,7 +31,7 @@ Backup and native playlist sequence alignment is attempted only when the playlis
 
 The dependency-free validator checks JavaScript syntax, metadata, important static contracts, and the bidirectional sequence-mapping helper against synthetic playlists. It does not emulate Twitch, validate live ad behavior, or prove smooth playback across real ad transitions.
 
-The candidate-packaging workflow only validates and uploads a temporary GitHub Actions artifact. It does not commit to main, create tags, or publish GitHub releases. A maintainer must separately review live playback results and explicitly approve any publication.
+The candidate-validation workflow runs on main and the isolated development branch. It only validates and uploads a temporary GitHub Actions artifact; it does not create tags or GitHub releases. The stable userscript is installed from the main-branch URL above.
 
 [View repository releases](https://github.com/zurgzurg05/legendary-spork/releases).
 
