@@ -12,6 +12,7 @@ on:
       - "validate-release.cjs"
       - ".github/workflows/validate-candidate.yml"
       - "LICENSE"
+      - "README.md"
   workflow_dispatch:
     inputs:
       version:
@@ -43,15 +44,13 @@ jobs:
           node-version: 22
 
       - name: Validate input and candidate files
+        id: validate
         env:
           VERSION: ${{ inputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          if [[ ! "$VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-            echo "Invalid version '$VERSION'. Use numeric dot-separated components, e.g. 1.22.10."
-            exit 1
-          fi
+          REQUESTED_VERSION="$VERSION"
 
           test -s "No-Ads-Twitch.user.js" || {
             echo "Missing root userscript: No-Ads-Twitch.user.js"
@@ -71,10 +70,15 @@ jobs:
           }
 
           ACTUAL_VERSION="$(node -e 'const fs = require("node:fs"); const s = fs.readFileSync("No-Ads-Twitch.user.js", "utf8"); const m = s.match(/^\/\/ @version\s+([0-9]+(?:\.[0-9]+)*)\s*$/m); if (!m) process.exit(2); process.stdout.write(m[1]);')"
-          if [[ "$ACTUAL_VERSION" != "$VERSION" ]]; then
-            echo "Script version is $ACTUAL_VERSION, but requested validation version is $VERSION."
+          if [[ -n "$REQUESTED_VERSION" && ! "$REQUESTED_VERSION" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            echo "Invalid version '$REQUESTED_VERSION'. Use numeric dot-separated components, e.g. 1.22.10."
             exit 1
           fi
+          if [[ -n "$REQUESTED_VERSION" && "$ACTUAL_VERSION" != "$REQUESTED_VERSION" ]]; then
+            echo "Script version is $ACTUAL_VERSION, but requested validation version is $REQUESTED_VERSION."
+            exit 1
+          fi
+          echo "version=$ACTUAL_VERSION" >> "$GITHUB_OUTPUT"
 
           node --check "No-Ads-Twitch.user.js"
           node --check "validate-release.cjs"
@@ -82,7 +86,7 @@ jobs:
 
       - name: Build ZIP and checksum
         env:
-          VERSION: ${{ inputs.version }}
+          VERSION: ${{ steps.validate.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -96,9 +100,9 @@ jobs:
       - name: Upload validation artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: No-Ads-Twitch-${{ inputs.version }}
+          name: No-Ads-Twitch-${{ steps.validate.outputs.version }}
           path: |
-            dist/No-Ads-Twitch-${{ inputs.version }}.zip
-            dist/No-Ads-Twitch-${{ inputs.version }}.zip.sha256
+            dist/No-Ads-Twitch-${{ steps.validate.outputs.version }}.zip
+            dist/No-Ads-Twitch-${{ steps.validate.outputs.version }}.zip.sha256
           if-no-files-found: error
           retention-days: 14
