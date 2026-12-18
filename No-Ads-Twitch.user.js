@@ -2677,9 +2677,6 @@
     if (brk) {
       if (brk.ActiveBackupPlayerType && streamInfo.LastServedPlaylist) {
         textStr = alignPlaylistMediaSequence(textStr, streamInfo.LastServedPlaylist, "native-return", brk);
-        // Update the reference on each clean poll so a sliding native window remains continuous
-        // while the ad-break end is being confirmed.
-        streamInfo.LastServedPlaylist = textStr;
       }
       handleAdFreePoll(streamInfo, brk, textStr);
     } else {
