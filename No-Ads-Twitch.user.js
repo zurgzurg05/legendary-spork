@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.21.0
+// @version      1.22.0
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.21.0
+ * VAFT maintenance build 1.22.0
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -27,7 +27,7 @@
  *   - Fail open to Twitch's original response if playlist rewriting throws.
  *   - Do not substitute a backup unless it has usable live segments.
  *   - Do not replay stale recovery segments during an all-ad break.
- *   - Keep warm-session checks playlist-only; never download/decode backup video.
+ *   - Keep Source discovery checks playlist-only; never download/decode backup video.
  */
 (() => {
   "use strict";
@@ -223,8 +223,6 @@
       // Keep a backup's ad session briefly; after 60s, replace one stale session at a time.
       KeepBackupSessions: true,
       StaggeredBackupSessions: true,
-      // Open the four Source-tier backup sessions before an ad break and poll only their playlists.
-      WarmBackupSessions: true,
       // Users report fewer loading circles than with stripping in place (no MediaSource mixing).
       BackupSwapFirst: true,
       // Off: Twitch may fingerprint the always-complete beacon pattern while still answering 200
@@ -531,12 +529,6 @@
       when: "false",
       field: "KeepBackupSessions",
       message: "KeepBackupSessions disabled via localStorage — ad-laden backup sessions are refreshed on each search"
-    },
-    {
-      key: "warmBackupSessions",
-      when: "false",
-      field: "WarmBackupSessions",
-      message: "WarmBackupSessions disabled via localStorage — backup sessions will only be opened during ad breaks"
     },
     {
       key: "staggeredBackupSessions",
@@ -2489,12 +2481,6 @@
       streamInfo.LastCleanNativeM3U8 = textStr;
       streamInfo.LastCleanNativePlaylistAt = Date.now();
     }
-    // Do not warm sessions while the main stream is in an ad break. Start only after
-    // the main playlist has returned to clean live video.
-    const cleanResolution = streamInfo.Urls[url];
-    if (!streamInfo.Break && cleanResolution && textStr.indexOf("#EXTINF") !== -1) {
-      scheduleWarmBackupSessions(streamInfo, cleanResolution, realFetch);
-    }
     postBanner(streamInfo);
     return textStr;
   }
@@ -2564,8 +2550,109 @@
       postBanner(streamInfo, null);
       return textStr;
     }
-    const backupSearch = await beginBackupSearch(streamInfo, BACKUP_SEARCH_MAX_WAIT_MS);
     let backup = null;
+    const activeFallback = streamInfo.ActiveFallbackBackup;
+    if (activeFallback && activeFallback.brk === brk) {
+      const activeIsSource = !isLowQualityPlayerType(activeFallback.playerType);
+      const readySource = activeIsSource || streamInfo.SourceDiscoveryBusy ? null : getBestSourceDiscoveryCandidate(streamInfo);
+      if (readySource) {
+        const sourceKey = backupCacheKey(readySource.playerType, readySource.signedOut);
+        const sourceEncodings = streamInfo.BackupEncodingsM3U8Cache[sourceKey];
+        const sourceCandidate = sourceEncodings
+          ? await fetchBackupPlaylist(sourceEncodings, readySource.playerType, currentResolution, realFetch)
+          : null;
+        const sourceHasAds = sourceCandidate && backupPlaylistHasAds(sourceCandidate.m3u8);
+        const sourceMarkerOver = sourceCandidate && getLiveMarkerAdOver(sourceCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+        const sourceValid = sourceCandidate && !sourceHasAds &&
+          (!hasAdTags(sourceCandidate.m3u8) || sourceMarkerOver) &&
+          !isCodecMismatch(currentResolution.Codecs, sourceCandidate.codecs) &&
+          countUsableLiveSegments(sourceCandidate.m3u8) > 0;
+        if (sourceValid) {
+          if (hasAdTags(sourceCandidate.m3u8)) blankHeldAdSegments(sourceCandidate.m3u8);
+          backup = { ...sourceCandidate, signedOut: readySource.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+          debugLog("Source candidate (" + readySource.playerType + ", " + loginLabel(readySource.signedOut) + ") passed a fresh pre-switch check — upgrading from 360p");
+          stopSourceDiscoverySessions(streamInfo);
+          streamInfo.ActiveFallbackBackup = { playerType: readySource.playerType, signedOut: readySource.signedOut, brk, fallbackBackup: activeFallback.fallbackBackup || activeFallback };
+        } else {
+          const history = streamInfo.SourceCandidateHistory[sourceKey];
+          if (sourceHasAds) history.adLadenCount++;
+          else history.failedCount++;
+          history.cleanStreak = 0;
+          const status = streamInfo.SourceDiscoveryStatuses[sourceKey];
+          if (status) {
+            status.clean = false;
+            status.candidateClean = false;
+            status.checkedAt = Date.now();
+            status.hasAds = !!sourceHasAds;
+            status.failed = !sourceHasAds;
+          }
+        }
+      }
+
+      // Refresh the active playlist on every poll while Source candidates are checked.
+      if (!backup) {
+        const fallbackKey = backupCacheKey(activeFallback.playerType, activeFallback.signedOut);
+        const fallbackEncodings = streamInfo.BackupEncodingsM3U8Cache[fallbackKey];
+        const fallbackCandidate = fallbackEncodings
+          ? await fetchBackupPlaylist(fallbackEncodings, activeFallback.playerType, currentResolution, realFetch)
+          : null;
+        const fallbackHasAds = fallbackCandidate && backupPlaylistHasAds(fallbackCandidate.m3u8);
+        const fallbackMarkerOver = fallbackCandidate && getLiveMarkerAdOver(fallbackCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+        const fallbackValid = fallbackCandidate && !fallbackHasAds &&
+          (!hasAdTags(fallbackCandidate.m3u8) || fallbackMarkerOver) &&
+          !isCodecMismatch(currentResolution.Codecs, fallbackCandidate.codecs) &&
+          countUsableLiveSegments(fallbackCandidate.m3u8) > 0;
+        if (fallbackValid) {
+          if (hasAdTags(fallbackCandidate.m3u8)) blankHeldAdSegments(fallbackCandidate.m3u8);
+          backup = { ...fallbackCandidate, signedOut: activeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+        }
+
+        // If an upgraded Source session becomes unhealthy, fall back to the retained
+        // 360p session and resume Source discovery instead of leaving the player stranded.
+        if (!backup && activeIsSource && activeFallback.fallbackBackup) {
+          const safeFallback = activeFallback.fallbackBackup;
+          const safeKey = backupCacheKey(safeFallback.playerType, safeFallback.signedOut);
+          const safeEncodings = streamInfo.BackupEncodingsM3U8Cache[safeKey];
+          const safeCandidate = safeEncodings ? await fetchBackupPlaylist(safeEncodings, safeFallback.playerType, currentResolution, realFetch) : null;
+          const safeHasAds = safeCandidate && backupPlaylistHasAds(safeCandidate.m3u8);
+          const safeMarkerOver = safeCandidate && getLiveMarkerAdOver(safeCandidate.m3u8, state.BackupLiveMarkerMinLive).over;
+          if (safeCandidate && !safeHasAds &&
+              (!hasAdTags(safeCandidate.m3u8) || safeMarkerOver) &&
+              !isCodecMismatch(currentResolution.Codecs, safeCandidate.codecs) &&
+              countUsableLiveSegments(safeCandidate.m3u8) > 0) {
+            if (hasAdTags(safeCandidate.m3u8)) blankHeldAdSegments(safeCandidate.m3u8);
+            backup = { ...safeCandidate, signedOut: safeFallback.signedOut, searchStartedAt: Date.now(), coldTokenFetches: 0 };
+            streamInfo.ActiveFallbackBackup = safeFallback;
+            startSourceDiscovery(streamInfo, brk, currentResolution, realFetch);
+            debugLog("Source candidate lost its clean live playlist — returning to the retained 360p safety session");
+          }
+        }
+      }
+
+      if (backup) {
+        textStr = backup.m3u8;
+        commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
+        textStr = stripAdSegments(textStr, isCodecMismatch(currentResolution.Codecs, backup.codecs), streamInfo, brk);
+        stepEarlyReload(brk, "", !codecSwapStarted);
+        postBanner(streamInfo);
+        return textStr;
+      }
+      // Do not replay a previous playlist when a fresh live snapshot is unavailable.
+      if (activeIsSource) {
+        // Both the current Source session and retained 360p safety session failed.
+        // Clear the active marker and let the normal backup search find a replacement.
+        streamInfo.ActiveFallbackBackup = null;
+        stopSourceDiscoverySessions(streamInfo);
+        debugLog("Active Source and retained 360p playlists are both unavailable — searching for a replacement backup");
+      } else {
+        textStr = stripAdSegments(textStr, false, streamInfo, brk);
+        stepEarlyReload(brk, "", !codecSwapStarted);
+        postBanner(streamInfo);
+        return textStr;
+      }
+    }
+
+    const backupSearch = await beginBackupSearch(streamInfo, BACKUP_SEARCH_MAX_WAIT_MS);
     if (backupSearch) {
       try {
         backup = await searchBackup(streamInfo, brk, currentResolution, realFetch);
@@ -2577,9 +2664,7 @@
     }
     if (streamInfo.Break !== brk) {
       if (backup) {
-        debugLog(
-          "Discarded stale backup commit (" + backup.playerType + ", " + (Date.now() - backup.searchStartedAt) + "ms) — break ended during search"
-        );
+        debugLog("Discarded stale backup commit (" + backup.playerType + ", " + (Date.now() - backup.searchStartedAt) + "ms) — break ended during search");
       }
       textStr = stripAdSegments(textStr, false, streamInfo, brk);
       postBanner(streamInfo);
@@ -2588,6 +2673,12 @@
     if (backup) {
       textStr = backup.m3u8;
       commitBackup(streamInfo, brk, backup, backup.searchStartedAt, backup.coldTokenFetches);
+      if (isLowQualityPlayerType(backup.playerType)) {
+        streamInfo.ActiveFallbackBackup = {
+          playerType: backup.playerType, signedOut: backup.signedOut === true, brk
+        };
+        startSourceDiscovery(streamInfo, brk, currentResolution, realFetch);
+      }
     }
     const stripAll = backup ? isCodecMismatch(currentResolution.Codecs, backup.codecs) : isEnhanced && !!streamInfo.ModifiedM3U8;
     textStr = stripAdSegments(textStr, stripAll, streamInfo, brk);
@@ -2668,23 +2759,19 @@
     if (streamInfo.PinnedBackupPlayerType) {
       moveToFront(streamInfo.PinnedBackupPlayerType);
     }
-    const warmReadyType = types.find((t) => {
-      const status = streamInfo.WarmBackupStatuses && streamInfo.WarmBackupStatuses[backupCacheKey(t, signedOut)];
-      return status && status.clean === true && Date.now() - status.checkedAt <= 2 * WARM_BACKUP_POLL_INTERVAL_MS;
+    const cleanReadyType = types.find((t) => {
+      const status = streamInfo.SourceDiscoveryStatuses && streamInfo.SourceDiscoveryStatuses[backupCacheKey(t, signedOut)];
+      return status && status.clean === true && Date.now() - status.checkedAt <= 2 * SOURCE_DISCOVERY_POLL_INTERVAL_MS;
     });
-    if (warmReadyType) {
-      moveToFront(warmReadyType);
-      if (!brk.LoggedWarmBackupPriority) {
-        brk.LoggedWarmBackupPriority = true;
-        debugLog("Prioritizing recently clean warm backup session (" + warmReadyType + ", " + loginLabel(signedOut) + ")");
+    if (cleanReadyType) {
+      moveToFront(cleanReadyType);
+      if (!brk.LoggedSourceDiscoveryPriority) {
+        brk.LoggedSourceDiscoveryPriority = true;
+        debugLog("Prioritizing recently clean Source candidate (" + cleanReadyType + ", " + loginLabel(signedOut) + ")");
       }
     }
     if (brk.AutoplayFirst === null) {
       brk.AutoplayFirst = decideAutoplayFirst(streamInfo);
-    }
-    if (brk.AutoplayFirst && !brk.LoggedAutoplayOrder) {
-      brk.LoggedAutoplayOrder = true;
-      debugLog("Prior 360p fast-path deferred — checking every Source-tier candidate in both login pools before lowering quality");
     }
     if (brk.ContaminatedTypes.size > 0) {
       const clean = types.filter((t) => !brk.ContaminatedTypes.has(backupContaminationKey(t, signedOut)));
@@ -2701,7 +2788,7 @@
       }
     }
     // This is a preroll-specific candidate; keep it first after all other priority
-    // reordering so a previously pinned or warm web type cannot silently demote it.
+    // reordering so a previously pinned web type cannot silently demote it.
     if (state.Ps4Backup && !brk.IsMidroll) moveToFront("site-ps4");
     return types;
   }
@@ -2743,34 +2830,37 @@
   }
 
   function orderPlayerTypesByQuality(playerTypes) {
-    // Preserve the existing relative order while ensuring every full-quality candidate
-    // in both login pools is considered before any 360p fallback is committed.
-    return [
-      ...playerTypes.filter((type) => !isLowQualityPlayerType(type)),
-      ...playerTypes.filter((type) => isLowQualityPlayerType(type))
-    ];
+    const low = playerTypes.filter((type) => isLowQualityPlayerType(type));
+    const source = playerTypes.filter((type) => !isLowQualityPlayerType(type));
+    low.sort((a,b) => a === "autoplay" ? -1 : b === "autoplay" ? 1 : 0);
+    return [...low, ...source];
   }
-  function getWarmBackupPoolScore(streamInfo, signedOut, now = Date.now()) {
-    const statuses = streamInfo.WarmBackupStatuses || Object.create(null);
+  function getSourceDiscoveryPoolScore(streamInfo, signedOut, now = Date.now()) {
+    const statuses = streamInfo.SourceDiscoveryStatuses || Object.create(null);
     let cleanCount = 0;
+    let reliability = 0;
     let newestCleanAt = 0;
-    for (const playerType of WARM_BACKUP_PLAYER_TYPES) {
-      const status = statuses[backupCacheKey(playerType, signedOut)];
-      if (status && status.clean === true && now - status.checkedAt <= WARM_BACKUP_POLL_INTERVAL_MS * 2) {
+    for (const playerType of SOURCE_DISCOVERY_PLAYER_TYPES) {
+      const key = backupCacheKey(playerType, signedOut);
+      const status = statuses[key];
+      const history = streamInfo.SourceCandidateHistory[key] || {};
+      if (status && status.clean === true && now - status.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2) {
         cleanCount++;
+        reliability += (history.cleanCount || 0) - 2 * (history.adLadenCount || 0) - (history.failedCount || 0);
         newestCleanAt = Math.max(newestCleanAt, status.checkedAt || 0);
       }
     }
-    return { cleanCount, newestCleanAt };
+    return { cleanCount, reliability, newestCleanAt };
   }
   function chooseBackupLoginModes(streamInfo, preferredSignedOut, maySwitchLogin) {
     const modes = [preferredSignedOut];
     if (maySwitchLogin) modes.push(!preferredSignedOut);
     if (modes.length === 2) {
-      const preferredScore = getWarmBackupPoolScore(streamInfo, modes[0]);
-      const alternateScore = getWarmBackupPoolScore(streamInfo, modes[1]);
+      const preferredScore = getSourceDiscoveryPoolScore(streamInfo, modes[0]);
+      const alternateScore = getSourceDiscoveryPoolScore(streamInfo, modes[1]);
       if (alternateScore.cleanCount > preferredScore.cleanCount ||
-          (alternateScore.cleanCount === preferredScore.cleanCount && alternateScore.cleanCount > 0 && alternateScore.newestCleanAt > preferredScore.newestCleanAt)) {
+          (alternateScore.cleanCount === preferredScore.cleanCount && alternateScore.reliability > preferredScore.reliability) ||
+          (alternateScore.cleanCount === preferredScore.cleanCount && alternateScore.reliability === preferredScore.reliability && alternateScore.cleanCount > 0 && alternateScore.newestCleanAt > preferredScore.newestCleanAt)) {
         modes.reverse();
       }
     }
@@ -2800,75 +2890,58 @@
   }
   // Full-quality backups are opened once the main stream is stable, then kept alive by
   // fetching only their media playlists. No video segments are downloaded or decoded.
-  var WARM_BACKUP_PLAYER_TYPES = ["site", "popout", "mobile_web", "embed"];
-  var WARM_BACKUP_START_DELAY_MS = 15e3;
+  var SOURCE_DISCOVERY_PLAYER_TYPES = ["site", "popout", "mobile_web", "embed"];
   // Start the signed-in pool 25 seconds after the signed-out pool begins, so its
   // initial token requests don't land on top of page/player initialization.
-  var WARM_BACKUP_SIGNED_IN_START_DELAY_MS = 25e3;
-  var WARM_BACKUP_POOL_STAGGER_MS = 1500;
-  var WARM_BACKUP_STABILITY_CONFIRM_DELAY_MS = 1000;
-  var WARM_BACKUP_POLL_INTERVAL_MS = 10e3;
+  var SOURCE_DISCOVERY_POOL_STAGGER_MS = 1500;
+  var BACKUP_STABILITY_CONFIRM_DELAY_MS = 1000;
+  var SOURCE_DISCOVERY_POLL_INTERVAL_MS = 10e3;
   // Keep one proven-clean candidate hot; rotate the other candidates less often.
-  var WARM_BACKUP_DISCOVERY_INTERVAL_MS = 60e3;
-  var WARM_BACKUP_IDLE_TIMEOUT_MS = 6e4;
-  var WARM_BACKUP_TOKEN_MAX_AGE_MS = 15 * 60 * 1e3;
+  var SOURCE_DISCOVERY_IDLE_TIMEOUT_MS = 6e4;
+  var SOURCE_DISCOVERY_TOKEN_MAX_AGE_MS = 15 * 60 * 1e3;
 
-  function stopWarmBackupSessions(streamInfo) {
-    if (streamInfo.WarmBackupStartTimer) {
-      clearTimeout(streamInfo.WarmBackupStartTimer);
-      streamInfo.WarmBackupStartTimer = null;
+  function stopSourceDiscoverySessions(streamInfo) {
+    if (streamInfo.SourceDiscoveryStartTimer) {
+      clearTimeout(streamInfo.SourceDiscoveryStartTimer);
+      streamInfo.SourceDiscoveryStartTimer = null;
     }
-    if (streamInfo.WarmBackupSignedInStartTimer) {
-      clearTimeout(streamInfo.WarmBackupSignedInStartTimer);
-      streamInfo.WarmBackupSignedInStartTimer = null;
+    if (streamInfo.SourceDiscoveryTimer) {
+      clearInterval(streamInfo.SourceDiscoveryTimer);
+      streamInfo.SourceDiscoveryTimer = null;
     }
-    if (streamInfo.WarmBackupTimer) {
-      clearInterval(streamInfo.WarmBackupTimer);
-      streamInfo.WarmBackupTimer = null;
-    }
+    streamInfo.SourceDiscoveryBreak = null;
+    streamInfo.SourceDiscoveryBusy = false;
   }
 
-  function scheduleWarmBackupSessions(streamInfo, currentResolution, realFetch) {
-    if (!state.WarmBackupSessions || !streamInfo || !currentResolution) return;
-    streamInfo.WarmBackupTarget = currentResolution;
-    streamInfo.WarmBackupFetch = realFetch;
-    if (streamInfo.WarmBackupTimer || streamInfo.WarmBackupStartTimer) return;
-    debugLog("Warm backup sessions scheduled — 4 full-quality sessions per pool (4 signed-out + 4 signed-in), signed-in pool starts later; playlist-only checks every 10s");
-    streamInfo.WarmBackupStartTimer = setTimeout(() => {
-      streamInfo.WarmBackupStartTimer = null;
-      if (!state.WarmBackupSessions || streamInfo.Break) return;
-      if (!state.SignedOutBackupTokens) streamInfo.WarmBackupSignedInEnabled = true;
-      pollWarmBackupSessions(streamInfo).catch((err) => {
-        debugLog("Warm backup poll failed: " + (err && err.message || err));
-      });
-      streamInfo.WarmBackupTimer = setInterval(() => {
-        if (!state.WarmBackupSessions || Date.now() - streamInfo.LastSeenAt > WARM_BACKUP_IDLE_TIMEOUT_MS) {
-          stopWarmBackupSessions(streamInfo);
+  function startSourceDiscovery(streamInfo, brk, currentResolution, realFetch) {
+    if (!streamInfo || !brk || streamInfo.Break !== brk || !currentResolution || !realFetch) return;
+    streamInfo.SourceDiscoveryBreak = brk;
+    streamInfo.SourceDiscoveryTarget = currentResolution;
+    streamInfo.SourceDiscoveryFetch = realFetch;
+    if (streamInfo.SourceDiscoveryTimer || streamInfo.SourceDiscoveryStartTimer) return;
+    for (const status of Object.values(streamInfo.SourceDiscoveryStatuses || {})) {
+      if (status) { status.clean = false; status.candidateClean = false; }
+    }
+    debugLog("Starting Source discovery while the clean 360p fallback remains active");
+    streamInfo.SourceDiscoveryStartTimer = setTimeout(() => {
+      streamInfo.SourceDiscoveryStartTimer = null;
+      if (streamInfo.Break !== brk || streamInfo.SourceDiscoveryBreak !== brk) return;
+      pollSourceDiscoverySessions(streamInfo).catch((err) => debugLog("Source discovery poll failed: " + (err && err.message || err)));
+      streamInfo.SourceDiscoveryTimer = setInterval(() => {
+        if (streamInfo.Break !== brk || streamInfo.SourceDiscoveryBreak !== brk) {
+          stopSourceDiscoverySessions(streamInfo);
           return;
         }
-        pollWarmBackupSessions(streamInfo).catch((err) => {
-          debugLog("Warm backup poll failed: " + (err && err.message || err));
-        });
-      }, WARM_BACKUP_POLL_INTERVAL_MS);
-      if (state.SignedOutBackupTokens && !streamInfo.WarmBackupSignedInEnabled && !streamInfo.WarmBackupSignedInStartTimer) {
-        streamInfo.WarmBackupSignedInStartTimer = setTimeout(() => {
-          streamInfo.WarmBackupSignedInStartTimer = null;
-          if (!state.WarmBackupSessions || streamInfo.Break || Date.now() - streamInfo.LastSeenAt > WARM_BACKUP_IDLE_TIMEOUT_MS) return;
-          streamInfo.WarmBackupSignedInEnabled = true;
-          debugLog("Starting the independent signed-in warm pool after the signed-out pool has initialized");
-          pollWarmBackupSessions(streamInfo).catch((err) => {
-            debugLog("Signed-in warm backup poll failed: " + (err && err.message || err));
-          });
-        }, WARM_BACKUP_SIGNED_IN_START_DELAY_MS);
-      }
-    }, WARM_BACKUP_START_DELAY_MS);
+        pollSourceDiscoverySessions(streamInfo).catch((err) => debugLog("Source discovery poll failed: " + (err && err.message || err)));
+      }, SOURCE_DISCOVERY_POLL_INTERVAL_MS);
+    }, 0);
   }
 
-  function createWarmBackupContext(streamInfo, signedOut) {
-    if (!streamInfo.WarmBackupContexts) streamInfo.WarmBackupContexts = Object.create(null);
+  function createSourceDiscoveryContext(streamInfo, signedOut) {
+    if (!streamInfo.SourceDiscoveryContexts) streamInfo.SourceDiscoveryContexts = Object.create(null);
     const key = signedOut ? "signed-out" : "signed-in";
-    if (!streamInfo.WarmBackupContexts[key]) {
-      streamInfo.WarmBackupContexts[key] = {
+    if (!streamInfo.SourceDiscoveryContexts[key]) {
+      streamInfo.SourceDiscoveryContexts[key] = {
         StartedAt: Date.now(),
         IsMidroll: false,
         SignedOutRefusals: 0,
@@ -2878,54 +2951,48 @@
         LoggedSignedInTokens: false
       };
     }
-    const context = streamInfo.WarmBackupContexts[key];
-    context.SignedOutRefusals = 0;
+    const context = streamInfo.SourceDiscoveryContexts[key];
+    const activeBreak = streamInfo.Break;
+    if (context.BreakRef !== activeBreak) {
+      context.BreakRef = activeBreak;
+      context.SignedOutRefusals = 0;
+    }
     return context;
   }
 
-  async function pollWarmBackupPool(streamInfo, signedOut, currentResolution, realFetch) {
-    const warmContext = createWarmBackupContext(streamInfo, signedOut);
-    streamInfo.WarmBackupStatuses ||= Object.create(null);
-    streamInfo.WarmBackupRetryAt ||= Object.create(null);
+  async function pollSourceDiscoveryPool(streamInfo, signedOut, currentResolution, realFetch) {
+    const discoveryContext = createSourceDiscoveryContext(streamInfo, signedOut);
+    streamInfo.SourceDiscoveryStatuses ||= Object.create(null);
+    streamInfo.SourceDiscoveryRetryAt ||= Object.create(null);
 
-    // Select the warm-slot leader from observed results, not a hardcoded player type.
-    // A stable clean streak wins; when no candidate has a clean history, preserve the
-    // existing order so every candidate gets an initial probe.
-    const preferredPlayerType = [...WARM_BACKUP_PLAYER_TYPES].sort((a, b) => {
-      const aStatus = streamInfo.WarmBackupStatuses[backupCacheKey(a, signedOut)];
-      const bStatus = streamInfo.WarmBackupStatuses[backupCacheKey(b, signedOut)];
-      const aScore = aStatus && aStatus.clean === true ? (aStatus.cleanStreak || 1) : 0;
-      const bScore = bStatus && bStatus.clean === true ? (bStatus.cleanStreak || 1) : 0;
-      if (aScore !== bScore) return bScore - aScore;
-      return (bStatus && bStatus.checkedAt || 0) - (aStatus && aStatus.checkedAt || 0);
-    })[0];
-
-    const checks = WARM_BACKUP_PLAYER_TYPES.map(async (playerType) => {
+    // Probe every Source candidate. The best clean result is selected after all checks finish.
+    const checks = SOURCE_DISCOVERY_PLAYER_TYPES.map(async (playerType) => {
       const cacheKey = backupCacheKey(playerType, signedOut);
       const now = Date.now();
-      const previousStatus = streamInfo.WarmBackupStatuses[cacheKey];
+      const previousStatus = streamInfo.SourceDiscoveryStatuses[cacheKey];
       // The best-known clean candidate remains hot at the normal 10s cadence.
-      // Other candidates are still rechecked every 60s to detect recovery or rotation.
-      if (playerType !== preferredPlayerType && previousStatus &&
-          now - previousStatus.checkedAt < WARM_BACKUP_DISCOVERY_INTERVAL_MS) return;
-      if ((streamInfo.WarmBackupRetryAt[cacheKey] || 0) > now) return;
+      if ((streamInfo.SourceDiscoveryRetryAt[cacheKey] || 0) > now) return;
 
       try {
         let encodingsM3u8 = streamInfo.BackupEncodingsM3U8Cache[cacheKey];
         const sessionStartedAt = streamInfo.BackupSessionStartedAt[cacheKey] || 0;
 
-        if (encodingsM3u8 && sessionStartedAt && now - sessionStartedAt > WARM_BACKUP_TOKEN_MAX_AGE_MS) {
+        if (encodingsM3u8 && sessionStartedAt && now - sessionStartedAt > SOURCE_DISCOVERY_TOKEN_MAX_AGE_MS) {
           streamInfo.BackupEncodingsM3U8Cache[cacheKey] = null;
           encodingsM3u8 = null;
           streamInfo.BackupSessionReplacedAt[cacheKey] = now;
         }
 
         if (!encodingsM3u8) {
-          const fetched = await fetchBackupEncodings(streamInfo, warmContext, playerType, realFetch, signedOut, cacheKey);
+          const fetched = await fetchBackupEncodings(streamInfo, discoveryContext, playerType, realFetch, signedOut, cacheKey);
           if (typeof fetched !== "string" || fetched === "missing-token") {
             const failedAt = Date.now();
-            streamInfo.WarmBackupRetryAt[cacheKey] = failedAt + 15e3;
-            streamInfo.WarmBackupStatuses[cacheKey] = {
+            streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 15e3;
+            streamInfo.SourceCandidateHistory ||= Object.create(null);
+            const history = streamInfo.SourceCandidateHistory[cacheKey] ||= { cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0 };
+            history.failedCount++;
+            history.cleanStreak = 0;
+            streamInfo.SourceDiscoveryStatuses[cacheKey] = {
               clean: false, candidateClean: false, cleanStreak: 0,
               hasAds: false, failed: true, checkedAt: failedAt, liveSegments: 0
             };
@@ -2937,8 +3004,12 @@
         const candidate = await fetchBackupPlaylist(encodingsM3u8, playerType, currentResolution, realFetch);
         if (!candidate) {
           const failedAt = Date.now();
-          streamInfo.WarmBackupRetryAt[cacheKey] = failedAt + 5e3;
-          streamInfo.WarmBackupStatuses[cacheKey] = {
+          streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 5e3;
+          streamInfo.SourceCandidateHistory ||= Object.create(null);
+          const history = streamInfo.SourceCandidateHistory[cacheKey] ||= { cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0 };
+          history.failedCount++;
+          history.cleanStreak = 0;
+          streamInfo.SourceDiscoveryStatuses[cacheKey] = {
             clean: false, candidateClean: false, cleanStreak: 0,
             hasAds: false, failed: true, checkedAt: failedAt, liveSegments: 0
           };
@@ -2951,13 +3022,23 @@
 
         const liveSegments = isCodecMismatch(currentResolution.Codecs, candidate.codecs)
           ? 0 : countUsableLiveSegments(candidate.m3u8);
-        const candidateClean = !hasAds && liveSegments > 0;
-        const previous = streamInfo.WarmBackupStatuses[cacheKey];
-        const previousIsRecent = previous && checkedAt - previous.checkedAt <= WARM_BACKUP_POLL_INTERVAL_MS * 2;
+        const candidateClean = !hasAds &&
+          (!hasAdTags(candidate.m3u8) || getLiveMarkerAdOver(candidate.m3u8, state.BackupLiveMarkerMinLive).over) &&
+          liveSegments > 0;
+        streamInfo.SourceCandidateHistory ||= Object.create(null);
+        const history = streamInfo.SourceCandidateHistory[cacheKey] ||= {
+          cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0
+        };
+        if (candidateClean) { history.cleanCount++; history.lastCleanAt = checkedAt; }
+        else if (hasAds) history.adLadenCount++;
+        else history.failedCount++;
+        const previous = streamInfo.SourceDiscoveryStatuses[cacheKey];
+        const previousIsRecent = previous && checkedAt - previous.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2;
         const cleanStreak = candidateClean ? (previousIsRecent && previous.candidateClean ? (previous.cleanStreak || 1) + 1 : 1) : 0;
-        // A warm stream is only marked selectable after two consecutive clean playlist
+        // A Source candidate is only marked selectable after two consecutive clean playlist
         // observations. This prevents one transient post-ad snapshot from winning a switch.
         const clean = candidateClean && cleanStreak >= 2;
+        history.cleanStreak = cleanStreak;
 
         if (hasAds) {
           if (!streamInfo.BackupSessionAdSince[cacheKey]) streamInfo.BackupSessionAdSince[cacheKey] = checkedAt;
@@ -2965,8 +3046,8 @@
           delete streamInfo.BackupSessionAdSince[cacheKey];
         }
 
-        streamInfo.WarmBackupRetryAt[cacheKey] = 0;
-        streamInfo.WarmBackupStatuses[cacheKey] = {
+        streamInfo.SourceDiscoveryRetryAt[cacheKey] = 0;
+        streamInfo.SourceDiscoveryStatuses[cacheKey] = {
           clean, candidateClean, cleanStreak, hasAds, liveSegments, checkedAt, failed: false
         };
 
@@ -2974,65 +3055,92 @@
           const quality = String(currentResolution.Resolution || "").split("x")[1] || "?";
           const fps = currentResolution.FrameRate ? "@" + currentResolution.FrameRate + "fps" : "";
           debugLog(
-            "Warm backup session (" + playerType + ", " + loginLabel(signedOut) + ") " +
+            "Source discovery session (" + playerType + ", " + loginLabel(signedOut) + ") " +
             (clean ? "clean and stable" : candidateClean ? "clean candidate; awaiting second confirmation" : hasAds ? "still has its own ad" : "has no usable live segments") +
             " — " + liveSegments + " live segments, target " + quality + "p" + fps
           );
         }
       } catch (error) {
         const failedAt = Date.now();
-        streamInfo.WarmBackupRetryAt[cacheKey] = failedAt + 15e3;
-        streamInfo.WarmBackupStatuses[cacheKey] = {
+        streamInfo.SourceDiscoveryRetryAt[cacheKey] = failedAt + 15e3;
+        streamInfo.SourceCandidateHistory ||= Object.create(null);
+        const history = streamInfo.SourceCandidateHistory[cacheKey] ||= { cleanCount: 0, adLadenCount: 0, failedCount: 0, cleanStreak: 0, lastCleanAt: 0 };
+        history.failedCount++;
+        history.cleanStreak = 0;
+        streamInfo.SourceDiscoveryStatuses[cacheKey] = {
           clean: false, candidateClean: false, cleanStreak: 0,
           hasAds: false, failed: true, checkedAt: failedAt, liveSegments: 0
         };
         debugLog(
-          "Warm backup check failed (" + playerType + ", " + loginLabel(signedOut) + ") — " +
+          "Source discovery check failed (" + playerType + ", " + loginLabel(signedOut) + ") — " +
           (error && error.message || String(error)) + "; retrying after 15s"
         );
       }
     });
 
     await Promise.allSettled(checks);
-    const cleanCount = WARM_BACKUP_PLAYER_TYPES.filter((playerType) => {
-      const status = streamInfo.WarmBackupStatuses[backupCacheKey(playerType, signedOut)];
-      return status && status.clean && Date.now() - status.checkedAt <= WARM_BACKUP_POLL_INTERVAL_MS * 2;
+    const cleanCount = SOURCE_DISCOVERY_PLAYER_TYPES.filter((playerType) => {
+      const status = streamInfo.SourceDiscoveryStatuses[backupCacheKey(playerType, signedOut)];
+      return status && status.clean && Date.now() - status.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2;
     }).length;
     const poolKey = signedOut ? "signed-out" : "signed-in";
-    streamInfo.WarmBackupCleanCount ||= Object.create(null);
-    if (streamInfo.WarmBackupCleanCount[poolKey] !== cleanCount) {
-      streamInfo.WarmBackupCleanCount[poolKey] = cleanCount;
-      debugLog("Warm backup pool (" + poolKey + "): " + cleanCount + "/" + WARM_BACKUP_PLAYER_TYPES.length + " full-quality sessions currently clean");
+    streamInfo.SourceDiscoveryCleanCount ||= Object.create(null);
+    if (streamInfo.SourceDiscoveryCleanCount[poolKey] !== cleanCount) {
+      streamInfo.SourceDiscoveryCleanCount[poolKey] = cleanCount;
+      debugLog("Source discovery pool (" + poolKey + "): " + cleanCount + "/" + SOURCE_DISCOVERY_PLAYER_TYPES.length + " full-quality sessions currently clean");
     }
   }
 
-  async function pollWarmBackupSessions(streamInfo) {
-    if (!state.WarmBackupSessions || !streamInfo || streamInfo.Break || streamInfo.WarmBackupBusy) return;
-    if (Date.now() - streamInfo.LastSeenAt > WARM_BACKUP_IDLE_TIMEOUT_MS) {
-      stopWarmBackupSessions(streamInfo);
+  function getBestSourceDiscoveryCandidate(streamInfo) {
+    const statuses = streamInfo.SourceDiscoveryStatuses || Object.create(null);
+    const histories = streamInfo.SourceCandidateHistory || Object.create(null);
+    const now = Date.now();
+    return Object.keys(statuses).filter((key) => {
+      const status = statuses[key];
+      const type = key.slice(key.indexOf("|") + 1);
+      return !isLowQualityPlayerType(type) && status && status.clean === true &&
+        now - status.checkedAt <= SOURCE_DISCOVERY_POLL_INTERVAL_MS * 2;
+    }).map((key) => ({
+      playerType: key.slice(key.indexOf("|") + 1),
+      signedOut: key.startsWith("signed-out|"),
+      history: histories[key] || {},
+      checkedAt: statuses[key].checkedAt
+    })).sort((a,b) =>
+      ((b.history.cleanCount || 0) - 2 * (b.history.adLadenCount || 0) - (b.history.failedCount || 0)) -
+      ((a.history.cleanCount || 0) - 2 * (a.history.adLadenCount || 0) - (a.history.failedCount || 0)) ||
+      (b.history.cleanCount || 0) - (a.history.cleanCount || 0) ||
+      (b.history.cleanStreak || 0) - (a.history.cleanStreak || 0) ||
+      b.checkedAt - a.checkedAt
+    )[0] || null;
+  }
+
+  async function pollSourceDiscoverySessions(streamInfo) {
+    if (!streamInfo || !streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break || streamInfo.SourceDiscoveryBusy) return;
+    if (Date.now() - streamInfo.LastSeenAt > SOURCE_DISCOVERY_IDLE_TIMEOUT_MS) {
+      stopSourceDiscoverySessions(streamInfo);
       return;
     }
 
-    const currentResolution = streamInfo.WarmBackupTarget;
-    const realFetch = streamInfo.WarmBackupFetch;
+    const currentResolution = streamInfo.SourceDiscoveryTarget;
+    const realFetch = streamInfo.SourceDiscoveryFetch;
     if (!currentResolution || !realFetch) return;
     const lock = await beginBackupSearch(streamInfo, 0);
     if (!lock) return;
 
-    streamInfo.WarmBackupBusy = true;
+    streamInfo.SourceDiscoveryBusy = true;
     try {
-      if (streamInfo.Break || !state.WarmBackupSessions) return;
+      if (!streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break) return;
       const pools = [];
       if (state.SignedOutBackupTokens) pools.push(true);
-      if (!state.SignedOutBackupTokens || streamInfo.WarmBackupSignedInEnabled) pools.push(false);
+      if (!state.SignedOutBackupTokens || state.SwitchBackupLogin) pools.push(false);
 
       for (let i = 0; i < pools.length; i++) {
-        if (streamInfo.Break || !state.WarmBackupSessions) break;
-        if (i > 0) await new Promise((resolve) => setTimeout(resolve, WARM_BACKUP_POOL_STAGGER_MS));
-        await pollWarmBackupPool(streamInfo, pools[i], currentResolution, realFetch);
+        if (!streamInfo.Break || streamInfo.SourceDiscoveryBreak !== streamInfo.Break) break;
+        if (i > 0) await new Promise((resolve) => setTimeout(resolve, SOURCE_DISCOVERY_POOL_STAGGER_MS));
+        await pollSourceDiscoveryPool(streamInfo, pools[i], currentResolution, realFetch);
       }
     } finally {
-      streamInfo.WarmBackupBusy = false;
+      streamInfo.SourceDiscoveryBusy = false;
       endBackupSearch(streamInfo, lock);
     }
   }
@@ -3070,7 +3178,6 @@
     let backupColdTokenFetches = 0;
     let found = null;
     let foundClean = false;
-    let foundLowQuality = null;
     let unusableCandidateSeen = false;
     const isDoingMinimalRequests = streamInfo.LastPlayerReload > Date.now() - state.PlayerReloadMinimalRequestsTime;
     let preferredSignedOut = state.SignedOutBackupTokens && !streamInfo.SignedInBackupMode && brk.SignedOutRefusals < SIGNED_OUT_MAX_REFUSALS;
@@ -3078,9 +3185,9 @@
     const modesToTry = chooseBackupLoginModes(streamInfo, preferredSignedOut, maySwitchLogin);
     preferredSignedOut = modesToTry[0];
     if (modesToTry.length > 1 && modesToTry[0] !== (state.SignedOutBackupTokens && !streamInfo.SignedInBackupMode && brk.SignedOutRefusals < SIGNED_OUT_MAX_REFUSALS)) {
-      const preferredScore = getWarmBackupPoolScore(streamInfo, modesToTry[0]);
-      const otherScore = getWarmBackupPoolScore(streamInfo, modesToTry[1]);
-      debugLog("Prioritizing " + loginLabel(preferredSignedOut, "-") + " backup pool by warm status (" + preferredScore.cleanCount + " clean vs " + otherScore.cleanCount + ")");
+      const preferredScore = getSourceDiscoveryPoolScore(streamInfo, modesToTry[0]);
+      const otherScore = getSourceDiscoveryPoolScore(streamInfo, modesToTry[1]);
+      debugLog("Prioritizing " + loginLabel(preferredSignedOut, "-") + " backup pool by Source history (" + preferredScore.cleanCount + " clean vs " + otherScore.cleanCount + ")");
     }
     const modeResults = [];
     const adLadenFallbacks = [];
@@ -3088,13 +3195,12 @@
     for (let modeIndex = 0; modeIndex < modesToTry.length && !foundClean; modeIndex++) {
       const signedOut = modesToTry[modeIndex];
       const playerTypesToTry = orderPlayerTypesByQuality(backupOrder(streamInfo, brk, signedOut, isDoingMinimalRequests));
-      let modeFoundLowQuality = false;
       let modeAllAdLaden = playerTypesToTry.length > 0;
       let modeBestAdLaden = null;
       let modeBestAdLadenLiveSegments = 0;
       let modeActiveAdLaden = null;
 
-      for (let playerTypeIndex = 0; playerTypeIndex < playerTypesToTry.length && !foundClean && !modeFoundLowQuality; playerTypeIndex++) {
+      for (let playerTypeIndex = 0; playerTypeIndex < playerTypesToTry.length && !foundClean; playerTypeIndex++) {
         if (signedOut && brk.SignedOutRefusals >= SIGNED_OUT_MAX_REFUSALS) {
           modeAllAdLaden = false;
           break;
@@ -3195,10 +3301,8 @@
               candidate.signedOut = signedOut;
               const hadOwnAds = brk.ContaminatedTypes.has(backupContaminationKey(playerType, signedOut));
               if (isLowQualityPlayerType(playerType)) {
-                // Hold a clean low-quality candidate as a fallback, but continue into the
-                // other login pool to look for a full-quality Source candidate first.
-                if (!foundLowQuality) foundLowQuality = candidate;
-                modeFoundLowQuality = true;
+                found = candidate;
+                foundClean = true;
                 modeAllAdLaden = false;
                 if (brk.ConsecutiveAllStrippedPolls >= 1) noteCleanDuringFreeze(brk, playerType, signedOut);
                 break;
@@ -3247,20 +3351,10 @@
       }
     }
 
-    if (!foundClean && foundLowQuality) {
-      found = foundLowQuality;
-      const lowQualitySignedOut = foundLowQuality.signedOut === true;
-      const hadOwnAds = brk.ContaminatedTypes.has(backupContaminationKey(foundLowQuality.playerType, lowQualitySignedOut));
-      if (lowQualitySignedOut !== preferredSignedOut && !hadOwnAds) {
-        streamInfo.SignedInBackupMode = !lowQualitySignedOut;
-      }
-      debugLog("No clean Source-tier backup found in either login pool — selecting clean low-quality fallback (" + foundLowQuality.playerType + ", " + loginLabel(lowQualitySignedOut) + ")");
-    }
-
     // All candidate playlists must have been checked and contain ad markers before
     // declaring the whole backup pool contaminated. Missing tokens/fetch failures do
     // not count as proof that a stream has ads.
-    const confirmedAllBackupsAdLaden = !foundClean && !foundLowQuality && modeResults.length === modesToTry.length && modeResults.every(Boolean);
+    const confirmedAllBackupsAdLaden = !foundClean && modeResults.length === modesToTry.length && modeResults.every(Boolean);
     if (foundClean) {
       brk.AllBackupsAdLaden = false;
     } else if (confirmedAllBackupsAdLaden) {
@@ -3273,7 +3367,7 @@
 
     // Prefer the original token kind when both pools are ad-laden. If that pool has
     // no usable live segments at all, the other pool may provide a filtered fallback.
-    if (!foundClean && !foundLowQuality && adLadenFallbacks.length > 0) {
+    if (!foundClean && adLadenFallbacks.length > 0) {
       const fallback = adLadenFallbacks[0];
       found = fallback.backup;
       debugLog("No ad-free backup found — keeping " + found.playerType + " (" + loginLabel(found.signedOut, "-") + ") as filtered fallback (" + fallback.usableLiveSegments + " usable live segments)");
@@ -3344,7 +3438,7 @@
       "Signed-out token refused for " + playerType + " (" + refusal + ")" + (brk.SignedOutRefusals >= SIGNED_OUT_MAX_REFUSALS ? " — asking signed in for the rest of this break" : " — asking signed in instead")
     );
   }
-  // Limit backup-network waits so a stalled CDN response cannot leave WarmBackupBusy
+  // Limit backup-network waits so a stalled CDN response cannot leave SourceDiscoveryBusy
   // set forever and prevent later sessions or an ad-break search from running.
   var BACKUP_REQUEST_TIMEOUT_MS = 8e3;
   async function fetchTextWithTimeout(realFetch, url, timeoutMs = BACKUP_REQUEST_TIMEOUT_MS) {
@@ -3422,7 +3516,7 @@
     if (!firstMarker.over) return null;
     // A short gap lets a subsequent playlist snapshot independently confirm that
     // the stream remains live, rather than trusting one transient marker transition.
-    await new Promise((resolve) => setTimeout(resolve, WARM_BACKUP_STABILITY_CONFIRM_DELAY_MS));
+    await new Promise((resolve) => setTimeout(resolve, BACKUP_STABILITY_CONFIRM_DELAY_MS));
     const secondCandidate = await fetchBackupPlaylist(encodingsM3u8, playerType, currentResolution, realFetch);
     if (!secondCandidate) return null;
     const secondHasAdTags = hasAdTags(secondCandidate.m3u8);
@@ -3459,7 +3553,7 @@
       streamInfo.PinnedBackupPlayerType = backupPlayerType;
     }
     debugLog(
-      `Blocking${brk.IsMidroll ? " midroll " : " "}ads (${backupPlayerType}) — backup found in ${Date.now() - searchStartedAt}ms${coldTokenFetches > 0 ? ` (cold cache: ${coldTokenFetches} token fetch${coldTokenFetches > 1 ? "es" : ""})` : " (warm cache)"}${signedOut ? " (signed-out token)" : " (signed-in token)"}`
+      `Blocking${brk.IsMidroll ? " midroll " : " "}ads (${backupPlayerType}) — backup found in ${Date.now() - searchStartedAt}ms${coldTokenFetches > 0 ? ` (cold cache: ${coldTokenFetches} token fetch${coldTokenFetches > 1 ? "es" : ""})` : " (cached session)"}${signedOut ? " (signed-out token)" : " (signed-in token)"}`
     );
     if (brk.Path === "escaped") {
       const qualityTier = lowQuality ? "360p" : "Source";
@@ -3520,6 +3614,8 @@
     }
     const action = decideBreakEndAction(streamInfo, brk, state);
     streamInfo.Break = null;
+    stopSourceDiscoverySessions(streamInfo);
+    streamInfo.ActiveFallbackBackup = null;
     streamInfo.CodecSwap = "native";
     if (!hadStrippedSegments) {
       debugLog("CSAI-only ad break (stripped 0) — no MediaSource flush needed");
@@ -3568,7 +3664,7 @@
           for (const url in streamInfo.Urls) {
             delete state.StreamInfosByUrl[url];
           }
-          stopWarmBackupSessions(streamInfo);
+          stopSourceDiscoverySessions(streamInfo);
         }
         delete state.StreamInfos[channelName];
       }
@@ -3596,17 +3692,18 @@
       LastCleanNativePlaylistAt: 0,
       BackupEncodingsM3U8Cache: /* @__PURE__ */ Object.create(null),
       BackupSessionStartedAt: /* @__PURE__ */ Object.create(null),
-      WarmBackupStartTimer: null,
-      WarmBackupSignedInStartTimer: null,
-      WarmBackupSignedInEnabled: false,
-      WarmBackupTimer: null,
-      WarmBackupBusy: false,
-      WarmBackupTarget: null,
-      WarmBackupFetch: null,
-      WarmBackupContexts: /* @__PURE__ */ Object.create(null),
-      WarmBackupStatuses: /* @__PURE__ */ Object.create(null),
-      WarmBackupRetryAt: /* @__PURE__ */ Object.create(null),
-      WarmBackupCleanCount: /* @__PURE__ */ Object.create(null),
+      SourceDiscoveryStartTimer: null,
+      SourceDiscoveryTimer: null,
+      SourceDiscoveryBusy: false,
+      SourceDiscoveryTarget: null,
+      SourceDiscoveryFetch: null,
+      SourceDiscoveryContexts: /* @__PURE__ */ Object.create(null),
+      SourceDiscoveryStatuses: /* @__PURE__ */ Object.create(null),
+      ActiveFallbackBackup: null,
+      SourceDiscoveryBreak: null,
+      SourceCandidateHistory: /* @__PURE__ */ Object.create(null),
+      SourceDiscoveryRetryAt: /* @__PURE__ */ Object.create(null),
+      SourceDiscoveryCleanCount: /* @__PURE__ */ Object.create(null),
       BackupSessionAdSince: /* @__PURE__ */ Object.create(null),
       BackupSessionReplacedAt: /* @__PURE__ */ Object.create(null),
       LastFreshProbeAt: 0,
