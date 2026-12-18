@@ -206,11 +206,8 @@
       // Twitch's player polls the playlist about every 2s
       PinBackupPlayerType: true,
       PreferLowQualityBackup: true,
-      // autoplay tokens only get a 360p variant ladder
-      // Field data: every observed channel serves ads on every Source-tier backup type.
-      FastAutoplayFirstTry: true,
-      // The stream Twitch shows beside the ad in its picture-by-picture ad format. Twitch needs it
-      // ad-free for that format to work, so it can stay clean when every other type has the ad.
+      // Use the regular stream shown beside the ad as the sole 360p fallback.
+      // If it is unavailable or ad-laden, continue directly to Source candidates.
       PictureByPictureBackup: true,
       // Twitch can return different ad behavior for signed-in and signed-out backup sessions.
       SignedOutBackupTokens: true,
@@ -486,13 +483,7 @@
       key: "preferLowQualityBackup",
       when: "false",
       field: "PreferLowQualityBackup",
-      message: "PreferLowQualityBackup disabled via localStorage — sticky CSAI path only, no autoplay fallback or escape hatch"
-    },
-    {
-      key: "fastAutoplayFirstTry",
-      when: "false",
-      field: "FastAutoplayFirstTry",
-      message: "FastAutoplayFirstTry disabled via localStorage — full Source-tier probe on every break (no autoplay fast-path)"
+      message: "PreferLowQualityBackup disabled via localStorage — Source candidates only, no picture-by-picture fallback"
     },
     {
       key: "pictureByPictureBackup",
@@ -1523,7 +1514,7 @@
   const AD_CACHE_MAX_ENTRIES = 1000;
   const AD_CACHE_EVICT_BATCH_SIZE = 200;
   // src/shared/types.ts
-  var LOW_QUALITY_PLAYER_TYPES = ["picture-by-picture", "autoplay", "picture-by-picture-android"];
+  var LOW_QUALITY_PLAYER_TYPES = ["picture-by-picture"];
   function isLowQualityPlayerType(playerType) {
     return playerType !== null && LOW_QUALITY_PLAYER_TYPES.includes(playerType);
   }
@@ -1984,7 +1975,6 @@
       FailedBackupPlayerTypes: /* @__PURE__ */ new Map(),
       ContaminatedTypes: /* @__PURE__ */ new Set(),
       CycleRescued: false,
-      AutoplayFirst: null,
       EarlyReload: { phase: "armed", notBefore: 0 },
       EarlyReloadCount: 0,
       EarlyReloadAtPoll: 0,
@@ -2429,7 +2419,6 @@
   }
   var POST_AD_REENTRY_GUARD_MS = 8e3;
   var STICKY_ESCAPE_POLLS = 4;
-  var FAST_AUTOPLAY_REPROBE_INTERVAL = 5;
   async function processM3U8(url, textStr, realFetch) {
     const streamInfo = state.StreamInfosByUrl[url];
     if (!streamInfo || isManuallyBypassedChannelName(streamInfo.ChannelName)) {
@@ -2727,16 +2716,14 @@
     noteSignedOutRefusal(brk, playerType, refusal);
   }
   function backupOrder(streamInfo, brk, signedOut, isDoingMinimalRequests = false) {
-    const lowQuality = state.PictureByPictureBackup ? ["picture-by-picture", "autoplay"] : ["autoplay"];
+    const lowQuality = state.PictureByPictureBackup ? ["picture-by-picture"] : [];
     const types = state.PreferLowQualityBackup ? [...state.BackupPlayerTypes, ...lowQuality] : [...state.BackupPlayerTypes];
     if (state.AndroidBackups && state.PreferLowQualityBackup && !isDoingMinimalRequests) {
-      const autoplayIndex = types.indexOf("autoplay");
-      const androidIndex = autoplayIndex >= 0 ? autoplayIndex + 1 : types.length;
-      types.splice(androidIndex, 0, "site-android");
-      if (state.PictureByPictureBackup) types.push("picture-by-picture-android");
+      // Keep the Android web client as a Source-tier candidate, not another 360p fallback.
+      types.push("site-android");
       if (!brk.LoggedAndroidBackupsThisBreak) {
         brk.LoggedAndroidBackupsThisBreak = true;
-        debugLog("Android backups enabled — probing site-android after autoplay" + (state.PictureByPictureBackup ? " and picture-by-picture-android last" : ""));
+        debugLog("Android Source backup enabled — probing site-android after the standard Source candidates");
       }
     }
     if (state.Ps4Backup) {
@@ -2770,9 +2757,6 @@
         debugLog("Prioritizing recently clean Source candidate (" + cleanReadyType + ", " + loginLabel(signedOut) + ")");
       }
     }
-    if (brk.AutoplayFirst === null) {
-      brk.AutoplayFirst = decideAutoplayFirst(streamInfo);
-    }
     if (brk.ContaminatedTypes.size > 0) {
       const clean = types.filter((t) => !brk.ContaminatedTypes.has(backupContaminationKey(t, signedOut)));
       const contam = types.filter((t) => brk.ContaminatedTypes.has(backupContaminationKey(t, signedOut)));
@@ -2792,19 +2776,7 @@
     if (state.Ps4Backup && !brk.IsMidroll) moveToFront("site-ps4");
     return types;
   }
-  function decideAutoplayFirst(streamInfo) {
-    if (!state.FastAutoplayFirstTry || !state.PreferLowQualityBackup || !streamInfo.SourceTierExhausted) {
-      return false;
-    }
-    if (streamInfo.FastAutoplayWins >= FAST_AUTOPLAY_REPROBE_INTERVAL) {
-      debugLog(
-        "Fast-autoplay re-probe — testing Source-tier after " + streamInfo.FastAutoplayWins + " consecutive fast-autoplay breaks (channel-recovery check)"
-      );
-      streamInfo.FastAutoplayWins = 0;
-      return false;
-    }
-    return true;
-  }
+
   function countUsableLiveSegments(m3u8) {
     if (state.AllSegmentsAreAdSegments) return 0;
     const lines = m3u8.split(/\r?\n/);
@@ -2830,8 +2802,7 @@
   }
 
   function orderPlayerTypesByQuality(playerTypes) {
-    // Preserve backupOrder's low-quality order: picture-in-picture is the intended
-    // 360p fallback; autoplay and Android PIP remain later alternatives.
+    // Picture-in-Picture is the only 360p fallback; try Source candidates immediately after it.
     const low = playerTypes.filter((type) => isLowQualityPlayerType(type));
     const source = playerTypes.filter((type) => !isLowQualityPlayerType(type));
     return [...low, ...source];
@@ -2876,7 +2847,7 @@
   var BACKUP_SEARCH_STALE_MS = 3e4;
   var BACKUP_SESSION_MAX_AD_AGE_MS = 6e4;
   var FRESH_PROBE_INTERVAL_MS = 15e3;
-  var WHOLE_BREAK_SESSION_TYPES = ["autoplay", "picture-by-picture"];
+  var WHOLE_BREAK_SESSION_TYPES = ["picture-by-picture"];
   function shouldKeepAdLadenSession(streamInfo, brk, playerType, cacheKey, now) {
     if (!state.KeepBackupSessions) return false;
     const adSince = streamInfo.BackupSessionAdSince[cacheKey] || now;
@@ -3563,18 +3534,10 @@
       const sourceTypes = [...new Set([...brk.ContaminatedTypes].map((key) => key.split("|").pop()).filter((t) => !isLowQualityPlayerType(t)))];
       const sourceTried = sourceTypes.length;
       if (sourceTried === 0) {
-        debugLog("Low-quality backup (" + backupPlayerType + ") committed — 360p first-try (PreferLowQualityBackup)");
-        streamInfo.FastAutoplayWins++;
+        debugLog("Picture-in-Picture backup committed — 360p first-try (PreferLowQualityBackup)");
       } else {
-        debugLog("Low-quality backup (" + backupPlayerType + ") committed — 360p fallback after " + sourceTried + " Source type(s) ad-laden (PreferLowQualityBackup)");
+        debugLog("Picture-in-Picture backup committed — 360p fallback after " + sourceTried + " Source type(s) ad-laden (PreferLowQualityBackup)");
       }
-      if (state.FastAutoplayFirstTry && sourceTried >= 4) {
-        streamInfo.SourceTierExhausted = true;
-        streamInfo.FastAutoplayWins = 0;
-      }
-    } else if (state.FastAutoplayFirstTry && !lowQuality) {
-      streamInfo.SourceTierExhausted = false;
-      streamInfo.FastAutoplayWins = 0;
     }
   }
   function handleAdFreePoll(streamInfo, brk, textStr) {
@@ -3712,8 +3675,6 @@
       SignedInBackupMode: false,
       BackupSearch: null,
       PinnedBackupPlayerType: null,
-      SourceTierExhausted: false,
-      FastAutoplayWins: 0,
       LastPlayerReload: 0,
       ReloadPending: false,
       HasCheckedUnknownTags: false,
