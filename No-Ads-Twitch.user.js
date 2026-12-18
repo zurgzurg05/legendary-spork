@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name          No Ads Twitch (Experimental)
 // @namespace    TwitchAdSolutions-VAFT
-// @version      1.22.3
+// @version      1.22.4
 // @description   Experimental No Ads Twitch userscript; active development, use at your own risk
 // @author       zurgzurg05
 // @license      MIT
@@ -13,7 +13,7 @@
 // @grant        none
 // ==/UserScript==
 /*
- * VAFT maintenance build 1.22.3
+ * VAFT maintenance build 1.22.4
  *
  * Runtime layout:
  *   1. Page hooks and player recovery run in the Twitch page context.
@@ -1036,7 +1036,15 @@
   function checkUnrequestedPause(player, twitchState) {
     const video = player?.getHTMLVideoElement?.();
     const isLiveContent = twitchState?.props?.content?.type === "live";
-    if (!video || !isLiveContent || video.ended || document.hidden || playerBufferState.inAdBreak || runtime.isActivelyStrippingAds) {
+    if (!video || !isLiveContent || video.ended || document.hidden) {
+      playerBufferState.unintendedPauseSince = 0;
+      return;
+    }
+    // Ad breaks and playlist stripping must not disable pause recovery indefinitely.
+    // Give Twitch time to complete the initial ad/backup transition and any player reload,
+    // then resume a live stream that remains paused without an actual user pause gesture.
+    if (within(playerBufferState.lastBackupSwitchAt, BACKUP_SWITCH_GRACE_MS) ||
+        within(playerBufferState.lastReloadAt, RELOAD_GRACE_MS)) {
       playerBufferState.unintendedPauseSince = 0;
       return;
     }
